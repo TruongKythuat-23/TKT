@@ -1401,7 +1401,13 @@
             entry.error = err.message || "Lỗi đọc ảnh";
           }
           if (entry.error) certAnalysisCache.delete(cert.id);
-          else certAnalysisCache.set(cert.id, entry);
+          else {
+            certAnalysisCache.set(cert.id, entry);
+            // Giới hạn bộ nhớ đệm để RAM không tăng mãi khi có rất nhiều ảnh.
+            while (certAnalysisCache.size > 500) {
+              certAnalysisCache.delete(certAnalysisCache.keys().next().value);
+            }
+          }
           return entry;
         })();
         certAnalysisCache.set(cert.id, promise);

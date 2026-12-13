@@ -71,7 +71,7 @@
   }
 
   // Tạo ảnh thu nhỏ JPEG rất nhẹ để hiển thị trong bảng thay vì giữ ảnh gốc.
-  function makeThumbDataUrl(sourceCanvas, maxDim = 240, quality = 0.62) {
+  function makeThumbDataUrl(sourceCanvas, maxDim = 160, quality = 0.62) {
     const w = sourceCanvas?.width || 0;
     const h = sourceCanvas?.height || 0;
     if (!w || !h) return "";
@@ -1239,20 +1239,23 @@
 
   const PYTHON_CV_SERVER_URL = "http://127.0.0.1:5055";
 
+  // Chỉ serialize danh sách sinh viên 1 lần thay vì cho mỗi ảnh (nhanh hơn, đỡ tốn bộ nhớ tạm).
+  let cachedStudentsJson = "";
+  let cachedStudentsRef = null;
+  function getStudentsPayloadJson(students) {
+    if (students === cachedStudentsRef && cachedStudentsJson) return cachedStudentsJson;
+    cachedStudentsRef = students;
+    cachedStudentsJson = JSON.stringify(
+      (students || []).map((s) => ({ mssv: s.mssv, name: s.name, lop: s.lop || "" }))
+    );
+    return cachedStudentsJson;
+  }
+
   async function tryPythonCvScan(file, students, serverUrl = PYTHON_CV_SERVER_URL) {
     try {
       const formData = new FormData();
       formData.append("image", file);
-      formData.append(
-        "students",
-        JSON.stringify(
-          (students || []).map((s) => ({
-            mssv: s.mssv,
-            name: s.name,
-            lop: s.lop || ""
-          }))
-        )
-      );
+      formData.append("students", getStudentsPayloadJson(students));
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 8000);
       const resp = await fetch(`${serverUrl}/api/cv/scan`, {
@@ -1297,6 +1300,36 @@
     let statusMessage = "Lần 1: Tải trước 1 ảnh mẫu để khoanh ô Họ và tên hoặc MSSV.";
     let processedCount = 0;
     let renderTimer = null;
+    const detailPreviewCache = new Map();
+
+    // Tạo ảnh xem chi tiết sắc nét (chỉ giữ tối đa 3 ảnh gần nhất để không tốn RAM).
+    async function ensureDetailPreview(item) {
+      if (!item || !item.file) return;
+      const apply = (url) => {
+        const img = document.getElementById("ocr-detail-img");
+        if (img && selectedItemId === item.id) img.src = url;
+      };
+      const cached = detailPreviewCache.get(item.id);
+      if (cached) {
+        apply(cached);
+        return;
+      }
+      try {
+        const canvas = await loadOrientedImage(item.file);
+        let url = "";
+        try {
+          url = makeThumbDataUrl(canvas, 1100, 0.86);
+        } finally {
+          releaseCanvas(canvas);
+        }
+        if (!url) return;
+        detailPreviewCache.set(item.id, url);
+        while (detailPreviewCache.size > 3) {
+          detailPreviewCache.delete(detailPreviewCache.keys().next().value);
+        }
+        apply(url);
+      } catch (_) {}
+    }
     let tplMoveHandler = null;
     let tplUpHandler = null;
     let cropMoveHandler = null;
@@ -1316,7 +1349,6 @@
       for (const f of valid) {
         let rawCanvas = null;
         try {
-          const fHash = await computeFileHash(f);
           rawCanvas = await loadOrientedImage(f);
           const parts = detectAndSplitCertificates(rawCanvas);
 
@@ -1340,7 +1372,7 @@
               thumbUrl: part.thumbUrl,
               // Không giữ canvas ảnh gốc trong RAM: ảnh sẽ được đọc lại từ file khi OCR.
               splitCanvas: null,
-              fileHash: `${fHash}_p${part.partIndex}`,
+              fileHash: "",
               skewAngle: 0,
               previews: [],
               agg: null,
@@ -1392,7 +1424,7 @@
         const part = parts[0];
         samplePreviewItem = {
           file,
-          thumbUrl: part.thumbUrl,
+          thumbUrl: makeThumbDataUrl(rawCanvas, 900, 0.82) || part.thumbUrl,
           canvas: null,
           rightHalfStartRatio: part.rightHalfStartRatio || 0
         };
@@ -1929,6 +1961,9 @@
                 }
               }
             });
+            try {
+              await worker.setParameters({ tessedit_pageseg_mode: "6", preserve_interword_spaces: "1" });
+            } catch (_) {}
           } catch (_) {
             worker = null;
           }
@@ -2008,7 +2043,7 @@
       return false;
     }
 
-    async function saveItemsInParallel(list, concurrency = 3) {
+    async function saveItemsInParallel(list, concurrency = 4) {
       let idx = 0;
       const runners = Array.from({ length: Math.min(concurrency, list.length) }, async () => {
         while (idx < list.length && !cancelled) {
@@ -2072,23 +2107,15 @@
 
       return `
         <div class="excel-card" style="margin-bottom:0; background:#f8fafc;">
-          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;">
-            <div style="font-weight:700; font-size:13.5px; color:var(--excel-green-dark);">
-              🔎 Khoanh vùng quét chữ trực tiếp (bất kể font) &amp; Xác nhận sinh viên
-            </div>
-            <label style="font-size:12px; display:flex; align-items:center; gap:5px; cursor:pointer;">
-              <input id="ocr-auto-upload-crop" type="checkbox" ${item.autoUploadCrop !== false ? "checked" : ""} />
-              Tự động upload khi khoanh vùng khớp
-            </label>
+          <div style="font-weight:700; font-size:13.5px; color:var(--excel-green-dark); margin-bottom:8px;">
+            ✅ Xác nhận sinh viên
           </div>
           <div class="ocr-pending-item" style="margin-bottom:0;">
             <div>
-              <div id="ocr-crop-wrap" style="position:relative; display:inline-block; max-width:340px; border:2px solid var(--excel-green); border-radius:6px; overflow:hidden; cursor:crosshair; user-select:none; background:#fff;">
-                <img id="ocr-detail-img" src="${item.thumbUrl}" alt="Giấy chứng nhận" style="display:block; max-width:340px; max-height:260px; width:auto; height:auto; pointer-events:none;" />
-                <canvas id="ocr-crop-overlay" style="position:absolute; left:0; top:0; width:100%; height:100%;"></canvas>
+              <div style="display:inline-block; max-width:520px; border:2px solid var(--excel-green); border-radius:6px; overflow:hidden; background:#fff;">
+                <img id="ocr-detail-img" src="${item.thumbUrl}" alt="Giấy chứng nhận" style="display:block; max-width:520px; max-height:420px; width:auto; height:auto;" />
               </div>
-              <div style="font-size:11px; color:var(--text-muted); margin-top:4px; display:flex; justify-content:space-between; gap:8px;">
-                <span>${item.regionScanning ? "⏳ Đang quét vùng khoanh..." : ""}</span>
+              <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">
                 <a id="ocr-open-full-img" href="javascript:void(0)" style="color:var(--excel-green-dark); font-weight:600;">Xem cỡ lớn</a>
               </div>
             </div>
@@ -2222,8 +2249,8 @@
 
                 <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-start;">
                   <div>
-                    <div id="ocr-template-wrap" style="position:relative; display:inline-block; max-width:440px; border:2px solid #0284c7; border-radius:6px; overflow:hidden; cursor:crosshair; user-select:none; background:#fff;">
-                      <img id="ocr-template-img" src="${samplePreviewItem.thumbUrl}" alt="Ảnh mẫu" style="display:block; max-width:440px; max-height:290px; width:auto; height:auto; pointer-events:none;" />
+                    <div id="ocr-template-wrap" style="position:relative; display:inline-block; max-width:720px; border:2px solid #0284c7; border-radius:6px; overflow:hidden; cursor:crosshair; user-select:none; background:#fff;">
+                      <img id="ocr-template-img" src="${samplePreviewItem.thumbUrl}" alt="Ảnh mẫu" style="display:block; max-width:720px; max-height:480px; width:auto; height:auto; pointer-events:none;" />
                       <canvas id="ocr-template-overlay" style="position:absolute; left:0; top:0; width:100%; height:100%;"></canvas>
                     </div>
                   </div>
@@ -2354,6 +2381,7 @@
       `;
 
       bindEvents(selectedItem);
+      if (selectedItem) ensureDetailPreview(selectedItem);
     }
 
     function bindEvents(selectedItem) {
@@ -2572,7 +2600,7 @@
         const eligible = items.filter(
           (i) => i.match?.autoEligible && i.status !== "Đã lưu thành công" && !i.uploading
         );
-        await saveItemsInParallel(eligible, 3);
+        await saveItemsInParallel(eligible, 4);
         isBatchSaving = false;
         renderModal();
         if (typeof onBatchDone === "function") onBatchDone();
@@ -2582,7 +2610,7 @@
         isBatchSaving = true;
         renderModal();
         const failed = items.filter((i) => i.status === "Upload thất bại" && i.selectedMssv);
-        await saveItemsInParallel(failed, 3);
+        await saveItemsInParallel(failed, 4);
         isBatchSaving = false;
         renderModal();
         if (typeof onBatchDone === "function") onBatchDone();
@@ -2607,87 +2635,6 @@
         document.getElementById("ocr-open-full-img")?.addEventListener("click", () => {
           openFullImage(selectedItem);
         });
-
-        document.getElementById("ocr-auto-upload-crop")?.addEventListener("change", (e) => {
-          selectedItem.autoUploadCrop = Boolean(e.target.checked);
-        });
-
-        const cropWrap = document.getElementById("ocr-crop-wrap");
-        const cropCanvasEl = document.getElementById("ocr-crop-overlay");
-        if (cropWrap && cropCanvasEl) {
-          let dragging = false;
-          let startX = 0;
-          let startY = 0;
-          let curX = 0;
-          let curY = 0;
-
-          const syncOverlaySize = () => {
-            const rect = cropWrap.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0) {
-              cropCanvasEl.width = Math.round(rect.width);
-              cropCanvasEl.height = Math.round(rect.height);
-            }
-          };
-
-          const drawBox = () => {
-            const ctx = cropCanvasEl.getContext("2d");
-            ctx.clearRect(0, 0, cropCanvasEl.width, cropCanvasEl.height);
-            const x = Math.min(startX, curX);
-            const y = Math.min(startY, curY);
-            const w = Math.abs(curX - startX);
-            const h = Math.abs(curY - startY);
-            if (w < 4 || h < 4) return;
-            ctx.fillStyle = "rgba(16, 185, 129, 0.18)";
-            ctx.fillRect(x, y, w, h);
-            ctx.strokeStyle = "#059669";
-            ctx.lineWidth = 2;
-            ctx.strokeRect(x, y, w, h);
-          };
-
-          cropWrap.addEventListener("mousedown", (e) => {
-            if (selectedItem.regionScanning) return;
-            syncOverlaySize();
-            const rect = cropWrap.getBoundingClientRect();
-            startX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-            startY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-            curX = startX;
-            curY = startY;
-            dragging = true;
-          });
-
-          if (cropMoveHandler) window.removeEventListener("mousemove", cropMoveHandler);
-          if (cropUpHandler) window.removeEventListener("mouseup", cropUpHandler);
-          cropMoveHandler = (e) => {
-            if (!dragging) return;
-            const rect = cropWrap.getBoundingClientRect();
-            curX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-            curY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-            drawBox();
-          };
-          window.addEventListener("mousemove", cropMoveHandler);
-
-          cropUpHandler = () => {
-            if (!dragging) return;
-            dragging = false;
-            const cw = cropCanvasEl.width || 1;
-            const ch = cropCanvasEl.height || 1;
-            const x = Math.min(startX, curX);
-            const y = Math.min(startY, curY);
-            const w = Math.abs(curX - startX);
-            const h = Math.abs(curY - startY);
-            if (w >= 14 && h >= 10) {
-              const normRect = {
-                x: Math.max(0, x / cw),
-                y: Math.max(0, y / ch),
-                w: Math.min(1, w / cw),
-                h: Math.min(1, h / ch)
-              };
-              const autoUp = selectedItem.autoUploadCrop !== false;
-              scanCroppedRegionOnItem(selectedItem, normRect, autoUp);
-            }
-          };
-          window.addEventListener("mouseup", cropUpHandler);
-        }
 
         document.getElementById("ocr-detail-search")?.addEventListener("input", (e) => {
           selectedItem.searchFilter = e.target.value;
