@@ -1,0 +1,9 @@
+flask>=3.0.0
+flask-cors>=4.0.0
+pillow>=10.0.0
+numpy>=1.26.0
+# Tuy chon cho OCR nang cao (co the bo qua neu chi dung NFC Bridge):
+# rapidocr-onnxruntime
+# opencv-python-headless
+# easyocr
+# pytesseract
