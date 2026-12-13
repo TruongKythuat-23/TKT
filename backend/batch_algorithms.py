@@ -89,6 +89,25 @@ def normalize_mssv(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "", s).upper()
 
 
+def compact_digit_spacing(text: str) -> str:
+    """Nối các nhóm số bị OCR chèn dấu cách/chấm/gạch (vd '2680782002 6' -> '26807820026')."""
+    out = str(text or "")
+    prev = None
+    while out != prev:
+        prev = out
+        out = re.sub(r"(?<=\d)[\s.\-]+(?=\d)", "", out)
+    return out
+
+
+def compact_digit_value(value: str) -> str:
+    raw = str(value or "").strip()
+    m = re.search(r"\d{6,14}", compact_digit_spacing(raw))
+    if m:
+        return m.group(0)
+    parts = raw.split()
+    return parts[0] if parts else raw
+
+
 def fix_mssv_confusables(text: str) -> str:
     s = str(text or "").upper()
     s = re.sub(r"[OQĐD]", "0", s)
@@ -307,7 +326,7 @@ def extract_fields_from_lines(
             if not val:
                 continue
             if any(k in lbl for k in ("mssv", "student id", "ma so", "ma sv")):
-                tok = val.split()[0]
+                tok = compact_digit_value(val)
                 cm = normalize_mssv(tok)
                 fm = fix_mssv_confusables(tok)
                 if cm in by_mssv:
@@ -328,7 +347,7 @@ def extract_fields_from_lines(
                 if cc and not cc.isdigit():
                     found_classes.append(cc)
 
-        for tok in re.split(r"[\s,;:|/()]+", line):
+        for tok in re.split(r"[\s,;:|/()]+", compact_digit_spacing(line)):
             cm = normalize_mssv(tok)
             fm = fix_mssv_confusables(tok)
             if cm and cm in by_mssv:

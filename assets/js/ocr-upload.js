@@ -110,6 +110,37 @@
       .toUpperCase();
   }
 
+  // OCR thường chèn dấu cách vào giữa MSSV (vd "2680782002 6") -> nối lại các nhóm số liền kề.
+  function compactDigitSpacing(text) {
+    let out = String(text || "");
+    let prev;
+    do {
+      prev = out;
+      out = out.replace(/(\d)[\s.\-]+(?=\d)/g, "$1");
+    } while (out !== prev);
+    return out;
+  }
+
+  function compactDigitValue(value) {
+    const raw = String(value || "").trim();
+    const joined = compactDigitSpacing(raw);
+    const run = joined.match(/\d{6,14}/);
+    if (run) return run[0];
+    return raw.split(/\s+/)[0] || raw;
+  }
+
+  function fixMssvConfusables(text) {
+    return String(text || "")
+      .toUpperCase()
+      .replace(/[OQĐD]/g, "0")
+      .replace(/[IL|!]/g, "1")
+      .replace(/Z/g, "2")
+      .replace(/S/g, "5")
+      .replace(/G/g, "6")
+      .replace(/B/g, "8")
+      .replace(/[^A-Z0-9]/g, "");
+  }
+
   function normalizeClass(str) {
     return String(str || "")
       .normalize("NFC")
@@ -214,6 +245,20 @@
   // 2. ĐỌC ẢNH, TÁCH NHIỀU GIẤY CHỨNG NHẬN & TIỀN XỬ LÝ
   // ============================================================================
 
+  function capCanvasSize(canvas, maxDim = 4096) {
+    if (!canvas || (canvas.width <= maxDim && canvas.height <= maxDim)) return canvas;
+    const scale = maxDim / Math.max(canvas.width, canvas.height);
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(canvas.width * scale));
+    out.height = Math.max(1, Math.round(canvas.height * scale));
+    const ctx = out.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(canvas, 0, 0, out.width, out.height);
+    releaseCanvas(canvas);
+    return out;
+  }
+
   async function loadOrientedImage(file) {
     if (typeof window.createImageBitmap === "function") {
       try {
@@ -223,7 +268,7 @@
         canvas.height = bmp.height;
         canvas.getContext("2d").drawImage(bmp, 0, 0);
         bmp.close();
-        return canvas;
+        return capCanvasSize(canvas);
       } catch (e) {}
     }
 
@@ -236,7 +281,7 @@
         canvas.width = img.width;
         canvas.height = img.height;
         canvas.getContext("2d").drawImage(img, 0, 0);
-        resolve(canvas);
+        resolve(capCanvasSize(canvas));
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
@@ -711,7 +756,7 @@
             });
           }
         } else if (seg.type === "mssv") {
-          const tok = seg.value.split(/\s+/)[0] || seg.value;
+          const tok = compactDigitValue(seg.value);
           const cleanM = normalizeMSSV(tok);
           if (cleanM.length >= 6) {
             mssvCandidates.push({
@@ -725,6 +770,21 @@
               confusionWarning: hasOcrDigitConfusion(tok),
               labeledBonus: 0.45
             });
+            // Thử sửa các ký tự OCR hay nhầm (O↔0, I↔1, S↔5, G↔6, B↔8...)
+            const fixedM = fixMssvConfusables(tok);
+            if (fixedM && fixedM !== cleanM && byMssv.has(fixedM)) {
+              mssvCandidates.push({
+                raw: tok,
+                normalized: fixedM,
+                confidence: conf,
+                globalX,
+                globalY,
+                regionKey: key,
+                inDb: true,
+                confusionWarning: false,
+                labeledBonus: 0.4
+              });
+            }
           }
         } else if (seg.type === "class") {
           const tok = seg.value.split(/\s+/)[0] || seg.value;
@@ -747,7 +807,13 @@
 
       // 2. Quét token không nhãn cho MSSV & Lớp/Chi hội (trừ khi dòng đó là Đơn vị/Viện)
       const tokens = rawText.split(/[\s,;:|/()]+/).map((t) => t.trim()).filter(Boolean);
-      for (const tok of tokens) {
+      const mssvTokens = compactDigitSpacing(rawText)
+        .split(/[\s,;:|/()]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+      // MSSV: dùng bản đã nối các nhóm số bị OCR chèn dấu cách.
+      for (const tok of mssvTokens) {
         const cleanM = normalizeMSSV(tok);
         const isDigits = /^\d+$/.test(cleanM);
         const lenOk = mssvLengths.has(cleanM.length) || (isDigits && cleanM.length >= 7 && cleanM.length <= 13);
@@ -781,8 +847,24 @@
             confusionWarning: true,
             labeledBonus: 0
           });
+          const fixedM = fixMssvConfusables(tok);
+          if (fixedM && fixedM !== cleanM && byMssv.has(fixedM)) {
+            mssvCandidates.push({
+              raw: tok,
+              normalized: fixedM,
+              confidence: conf,
+              globalX,
+              globalY,
+              regionKey: key,
+              inDb: true,
+              confusionWarning: false,
+              labeledBonus: 0
+            });
+          }
         }
+      }
 
+      for (const tok of tokens) {
         if (!lineHasUnitLabel) {
           const cleanC = normalizeClass(tok);
           if (!cleanC || /^\d+$/.test(cleanC)) continue;
@@ -1439,12 +1521,21 @@
     }
 
     async function scanSingleNormRect(sourceCanvas, normRect, sharedWorker, fieldHint) {
+      // Nới rộng vùng khoanh một chút để không cắt mất chữ ở mép ô.
+      const padX = 0.012;
+      const padY = 0.02;
+      const scanRect = {
+        x: Math.max(0, normRect.x - padX),
+        y: Math.max(0, normRect.y - padY),
+        w: Math.min(1 - Math.max(0, normRect.x - padX), normRect.w + padX * 2),
+        h: Math.min(1 - Math.max(0, normRect.y - padY), normRect.h + padY * 2)
+      };
       const cropCanvasEl = cropCanvas(
         sourceCanvas,
-        Math.round(sourceCanvas.width * normRect.x),
-        Math.round(sourceCanvas.height * normRect.y),
-        Math.max(12, Math.round(sourceCanvas.width * normRect.w)),
-        Math.max(12, Math.round(sourceCanvas.height * normRect.h))
+        Math.round(sourceCanvas.width * scanRect.x),
+        Math.round(sourceCanvas.height * scanRect.y),
+        Math.max(12, Math.round(sourceCanvas.width * scanRect.w)),
+        Math.max(12, Math.round(sourceCanvas.height * scanRect.h))
       );
 
       const cropBlob = await new Promise((resolve) => cropCanvasEl.toBlob(resolve, "image/png"));
@@ -1473,7 +1564,7 @@
         throw new Error("Không kết nối được Python CV Server và chưa có Tesseract.js.");
       }
 
-      const regionRect = { key: `template_${fieldHint}`, label: fieldHint, ...normRect };
+      const regionRect = { key: `template_${fieldHint}`, label: fieldHint, ...scanRect };
       const variants = ["soft", "sharp", "adaptive", "inverted"];
       const rawTexts = [];
       try {
@@ -1483,7 +1574,11 @@
           try {
             const res = await activeWorker.recognize(prep.canvas);
             const txt = String(res?.data?.text || "").trim();
-            if (txt) rawTexts.push(txt);
+            if (txt) {
+              rawTexts.push(txt);
+              // Đã đủ chắc chắn thì dừng sớm cho nhanh.
+              if (visualMatchFromTexts(rawTexts, studentIndex)?.autoEligible) break;
+            }
           } finally {
             releaseCanvas(prep.canvas);
           }
@@ -1634,6 +1729,7 @@
             regionResults.push(
               extractStructuredFromRegion(res?.data, { ...step.region, width: prep.width, height: prep.height }, studentIndex)
             );
+            if (evaluateMatch(aggregateRegionResults(regionResults, studentIndex), studentIndex).autoEligible) break;
           } finally {
             releaseCanvas(prep.canvas);
           }
@@ -1656,6 +1752,7 @@
               regionResults.push(
                 extractStructuredFromRegion(res?.data, { ...step.region, width: prep.width, height: prep.height }, studentIndex)
               );
+              if (evaluateMatch(aggregateRegionResults(regionResults, studentIndex), studentIndex).autoEligible) break;
             } finally {
               releaseCanvas(prep.canvas);
             }
@@ -1697,7 +1794,10 @@
       const combinedText = rawTexts.join("\n").trim();
       if (!combinedText) return null;
 
-      const tokens = combinedText.split(/[\s,;:|/()]+/).map((t) => t.trim()).filter(Boolean);
+      const tokens = compactDigitSpacing(combinedText)
+        .split(/[\s,;:|/()]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
       for (const tok of tokens) {
         const cleanM = normalizeMSSV(tok);
         if (cleanM && byMssv.has(cleanM)) {
