@@ -1002,7 +1002,7 @@
   }
 
   function aggregateRegionResults(regionResults, studentIndex) {
-    const { byNormName, byFoldedName } = studentIndex;
+    const { byNormName, byFoldedName, indexed } = studentIndex;
     const allNames = [];
     const allMssvs = [];
     const allClasses = [];
@@ -1041,7 +1041,27 @@
       }
     }
     const rankedMssvs = Array.from(mssvMap.values()).sort((a, b) => b.score - a.score);
-    const bestMssv = rankedMssvs[0] || null;
+    let bestMssv = rankedMssvs[0] || null;
+
+    // Nếu MSSV đọc được chưa có trong danh sách, thử khớp gần nhất (thiếu/nhầm 1 ký tự).
+    if (bestMssv && !bestMssv.inDb && /^\d{9,13}$/.test(bestMssv.normalized || "")) {
+      const probe = bestMssv.normalized;
+      const near = indexed.filter(
+        (entry) =>
+          entry.normMssv &&
+          Math.abs(entry.normMssv.length - probe.length) <= 1 &&
+          levenshtein(entry.normMssv, probe) <= 1
+      );
+      if (near.length === 1) {
+        bestMssv = {
+          ...bestMssv,
+          raw: near[0].student.mssv,
+          normalized: near[0].normMssv,
+          inDb: true,
+          corrected: true
+        };
+      }
+    }
 
     const classMap = new Map();
     for (const c of allClasses) {
@@ -1523,8 +1543,8 @@
 
     async function scanSingleNormRect(sourceCanvas, normRect, sharedWorker, fieldHint) {
       // Nới rộng vùng khoanh một chút để không cắt mất chữ ở mép ô.
-      const padX = 0.012;
-      const padY = 0.02;
+      const padX = 0.02;
+      const padY = 0.025;
       const scanRect = {
         x: Math.max(0, normRect.x - padX),
         y: Math.max(0, normRect.y - padY),
@@ -1824,6 +1844,50 @@
             extractedName: "",
             extractedMssv: fixedM,
             reason: ""
+          };
+        }
+      }
+
+      // OCR có thể đọc thiếu/đọc nhầm 1 ký tự của MSSV → thử khớp gần nhất với tối đa 3 dãy số dài nhất.
+      const numericProbes = Array.from(
+        new Set(
+          tokens
+            .map((t) => normalizeMSSV(t))
+            .filter((t) => /^\d{9,13}$/.test(t))
+        )
+      )
+        .sort((a, b) => b.length - a.length)
+        .slice(0, 3);
+      for (const probe of numericProbes) {
+        const near = indexed.filter(
+          (entry) =>
+            entry.normMssv &&
+            Math.abs(entry.normMssv.length - probe.length) <= 1 &&
+            levenshtein(entry.normMssv, probe) <= 1
+        );
+        if (near.length === 1) {
+          const stu = near[0].student;
+          return {
+            autoEligible: true,
+            status: "Khớp vùng quét (MSSV)",
+            method: "Khoanh vùng CV (MSSV đã sửa)",
+            matchedStudent: stu,
+            candidates: [stu],
+            extractedName: "",
+            extractedMssv: near[0].normMssv,
+            reason: ""
+          };
+        }
+        if (near.length > 1) {
+          return {
+            autoEligible: false,
+            status: "Chờ xác nhận thủ công",
+            method: "Khoanh vùng CV (Gợi ý MSSV)",
+            matchedStudent: null,
+            candidates: near.map((e) => e.student),
+            extractedName: "",
+            extractedMssv: probe,
+            reason: `Đã đọc "${probe}" — có ${near.length} MSSV gần giống, hãy chọn đúng bên dưới.`
           };
         }
       }
@@ -2349,7 +2413,9 @@
             ? isRecognizedStatus(it)
             : ocrTableFilter === "notfound"
               ? isNotFoundStatus(it.status)
-              : true
+              : ocrTableFilter === "saved"
+                ? it.status === "Đã lưu thành công"
+                : true
         );
       let selectedItem = items.find((i) => i.id === selectedItemId) || items[0] || null;
       if (ocrTableFilter && visibleEntries.length > 0 && !visibleEntries.some(({ it }) => it.id === selectedItem?.id)) {
@@ -2445,7 +2511,9 @@
 
           <div class="stats-row" style="margin-bottom:0;">
             <div class="stat-cell"><div class="stat-cell-label">Tổng giấy</div><div class="stat-cell-value">${totalCount}</div></div>
-            <div class="stat-cell"><div class="stat-cell-label">Đã lưu</div><div class="stat-cell-value" style="color:var(--excel-green);">${savedCount}</div></div>
+            <div class="stat-cell" id="ocr-stat-saved" role="button" title="Nhấn để chỉ xem các mục đã lưu" style="cursor:pointer; ${ocrTableFilter === "saved" ? "outline:2px solid var(--excel-green); background:var(--excel-green-light);" : ""}">
+              <div class="stat-cell-label">Đã lưu</div><div class="stat-cell-value" style="color:var(--excel-green);">${savedCount}</div>
+            </div>
             <div class="stat-cell" id="ocr-stat-recognized" role="button" title="Nhấn để chỉ xem các mục đã nhận diện" style="cursor:pointer; ${ocrTableFilter === "recognized" ? "outline:2px solid var(--warning); background:var(--warning-bg);" : ""}">
               <div class="stat-cell-label">Nhận diện</div><div class="stat-cell-value" style="color:var(--warning);">${recognizedCount}</div>
             </div>
@@ -2536,6 +2604,10 @@
       });
       document.getElementById("ocr-stat-notfound")?.addEventListener("click", () => {
         ocrTableFilter = ocrTableFilter === "notfound" ? null : "notfound";
+        renderModal();
+      });
+      document.getElementById("ocr-stat-saved")?.addEventListener("click", () => {
+        ocrTableFilter = ocrTableFilter === "saved" ? null : "saved";
         renderModal();
       });
 
