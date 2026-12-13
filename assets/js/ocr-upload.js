@@ -141,6 +141,112 @@
       .replace(/[^A-Z0-9]/g, "");
   }
 
+  // ============================================================================
+  // 1b. SO KHỚP LỚP/CHI HỘI (chịu được lỗi OCR và các vùng quét chồng lấn)
+  // ============================================================================
+
+  // OCR hay nhầm các cặp ký tự này khi đọc mã lớp.
+  const CLASS_CHAR_CONFUSIONS = { O: "0", Q: "0", D: "0", I: "1", L: "1", S: "5", B: "8", G: "6", Z: "2" };
+
+  function foldClassChars(str) {
+    return String(str || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/gi, "d")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "");
+  }
+
+  function classCharEquals(a, b) {
+    if (a === b) return true;
+    return (CLASS_CHAR_CONFUSIONS[a] || a) === (CLASS_CHAR_CONFUSIONS[b] || b);
+  }
+
+  function classEditDistance(a, b) {
+    const m = String(a || "").length;
+    const n = String(b || "").length;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    let prev = new Array(n + 1);
+    let cur = new Array(n + 1);
+    for (let j = 0; j <= n; j++) prev[j] = j;
+    for (let i = 1; i <= m; i++) {
+      cur[0] = i;
+      for (let j = 1; j <= n; j++) {
+        cur[j] = classCharEquals(a[i - 1], b[j - 1])
+          ? prev[j - 1]
+          : 1 + Math.min(prev[j - 1], prev[j], cur[j - 1]);
+      }
+      const tmp = prev;
+      prev = cur;
+      cur = tmp;
+    }
+    return prev[n];
+  }
+
+  function closestClassWindowDistance(haystack, needle) {
+    const h = String(haystack || "");
+    const n = String(needle || "");
+    if (!h || !n || h.length < n.length) return null;
+    let best = Infinity;
+    for (let i = 0; i + n.length <= h.length; i++) {
+      const d = classEditDistance(h.slice(i, i + n.length), n);
+      if (d < best) {
+        best = d;
+        if (d === 0) break;
+      }
+    }
+    return best === Infinity ? null : best;
+  }
+
+  // Trả về các lớp trong DB khớp với đoạn text (đã chuẩn hóa), ưu tiên khớp chính xác & mã dài.
+  function scoreKnownClassMatches(compactText, knownClassesMap, allowFuzzy = true) {
+    const text = String(compactText || "");
+    const results = [];
+    if (!text || !knownClassesMap) return results;
+    const probe = text.slice(0, 900);
+    // Chỉ so khớp mờ khi chuỗi có cả chữ và số (tránh tốn thời gian với dòng họ tên/đơn vị).
+    const fuzzyPossible = /\d/.test(text) && /[A-Z]/.test(text);
+    for (const normKey of knownClassesMap.keys()) {
+      const keyFold = foldClassChars(normKey);
+      if (!keyFold || keyFold.length < 4) continue;
+      if (text.includes(keyFold)) {
+        results.push({ key: normKey, score: 100 + keyFold.length * 10, distance: 0 });
+        continue;
+      }
+      if (!allowFuzzy || !fuzzyPossible || probe.length < keyFold.length) continue;
+      const dist = closestClassWindowDistance(probe, keyFold);
+      const allowed = keyFold.length >= 8 ? 2 : 1;
+      if (dist !== null && dist <= allowed) {
+        results.push({ key: normKey, score: 50 + keyFold.length * 10 - dist * 15, distance: dist });
+      }
+    }
+    results.sort((a, b) => b.score - a.score);
+    return results;
+  }
+
+  // Nhận diện Lớp/Chi hội từ 1 dòng chữ: ưu tiên khớp danh sách lớp, sau đó đoán theo mẫu "2 số + chữ + số".
+  function pickClassFromLine(rawLine, knownClassesMap, byMssv) {
+    const cleaned = String(rawLine || "").replace(/\d{7,}/g, " ");
+    const compact = foldClassChars(cleaned);
+    if (!compact) return null;
+    const scored = scoreKnownClassMatches(compact, knownClassesMap, true);
+    if (scored.length > 0) {
+      const key = scored[0].key;
+      return {
+        raw: knownClassesMap.get(key) || key,
+        normalized: normalizeClass(key),
+        canonical: knownClassesMap.get(key) || key,
+        inDb: true
+      };
+    }
+    const m = compact.match(/\d{2}[A-Z]{2,6}\d{1,3}[A-Z0-9]*/);
+    if (m && !(byMssv && byMssv.has(m[0]))) {
+      return { raw: m[0], normalized: m[0], canonical: m[0], inDb: false };
+    }
+    return null;
+  }
+
   function normalizeClass(str) {
     return String(str || "")
       .normalize("NFC")
@@ -651,7 +757,7 @@
   function parseLabeledSegments(rawText) {
     const text = String(rawText || "").normalize("NFC");
     const labelRegex =
-      /(Sinh\s*viên|Họ\s*(?:và\s*)?tên|Student|Full\s*name|MSSV|Student\s*ID|Mã\s*(?:số\s*)?(?:sinh\s*viên|SV)|Chi\s*hội|Lớp|Class|Đơn\s*vị|Viện|Institute|Faculty|Khoa)\s*[:\-–]?\s*/gi;
+      /(Sinh\s*viên|Họ\s*(?:và\s*)?tên|Student|Full\s*name|MSSV|Student\s*ID|Mã\s*(?:số\s*)?(?:sinh\s*viên|SV)|Chi\s*h[ộôoơ]i|Chi\s*hoi|L[ớóôơọòo6]p|Class|Mã\s*l[ớóôơọòo6]p|Đơn\s*vị|Viện|Institute|Faculty|Khoa)\s*[:\-–]?\s*/gi;
 
     const matches = [];
     let m;
@@ -677,7 +783,7 @@
         type = "mssv";
       } else if (lFold.includes("sinh vien") || lFold.includes("ho ten") || lFold.includes("ho va ten") || lFold === "student" || lFold === "full name") {
         type = "name";
-      } else if (lFold.includes("chi hoi") || lFold.includes("lop") || lFold === "class") {
+      } else if (lFold.includes("chi hoi") || lFold.includes("lop") || /^l[0-9o]+p$/.test(lFold) || lFold === "class") {
         type = "class";
       } else if (lFold.includes("don vi") || lFold.includes("vien") || lFold.includes("institute") || lFold.includes("faculty") || lFold === "khoa") {
         type = "unit";
@@ -704,6 +810,9 @@
       const h = l.bbox ? Math.max(1, l.bbox.y1 - l.bbox.y0) : 16;
       if (h > maxLineH) maxLineH = h;
     }
+
+    // Nhãn "Lớp/Chi hội:" có thể nằm cuối dòng và giá trị bị OCR đẩy sang dòng kế tiếp.
+    let pendingClassLabel = false;
 
     for (const l of lines) {
       const rawText = String(l.text || "").trim();
@@ -733,7 +842,27 @@
 
       // 1. Kiểm tra các đoạn có nhãn (hỗ trợ cả "Sinh viên: X   MSSV: Y" trên cùng 1 dòng)
       const labeled = parseLabeledSegments(rawText);
+
+      // Dòng trước kết thúc bằng nhãn Lớp mà chưa có giá trị → dùng cả dòng này làm giá trị.
+      if (pendingClassLabel && labeled.length === 0) {
+        const pendingCls = pickClassFromLine(rawText, knownClassesMap, byMssv);
+        if (pendingCls) {
+          classCandidates.push({
+            ...pendingCls,
+            confidence: conf,
+            globalX,
+            globalY,
+            regionKey: key,
+            labeledBonus: 0.4
+          });
+        }
+      }
+      pendingClassLabel =
+        /(?:l[ớóôơọòo6]p|chi\s*h[ộôoơ]i|class|mã\s*l[ớóôơọòo6]p)\s*[:\-–]?\s*$/i.test(rawText) &&
+        !labeled.some((s) => s.type === "class");
+
       let lineHasUnitLabel = false;
+      let lineClassPushed = false;
       for (const seg of labeled) {
         if (seg.type === "unit") {
           lineHasUnitLabel = true;
@@ -787,20 +916,22 @@
             }
           }
         } else if (seg.type === "class") {
-          const tok = seg.value.split(/\s+/)[0] || seg.value;
-          const cleanC = normalizeClass(tok);
+          const cls = pickClassFromLine(seg.value, knownClassesMap, byMssv);
+          const fallbackTok = (seg.value.split(/\s+/)[0] || seg.value).trim();
+          const cleanC = cls ? cls.normalized : normalizeClass(fallbackTok);
           if (cleanC && !/^\d+$/.test(cleanC)) {
             classCandidates.push({
-              raw: tok,
+              raw: cls ? cls.raw : fallbackTok,
               normalized: cleanC,
-              canonical: knownClassesMap.get(cleanC) || cleanC,
+              canonical: cls ? cls.canonical : knownClassesMap.get(cleanC) || cleanC,
               confidence: conf,
               globalX,
               globalY,
               regionKey: key,
-              inDb: knownClassesMap.has(cleanC),
+              inDb: cls ? cls.inDb : knownClassesMap.has(cleanC),
               labeledBonus: 0.45
             });
+            lineClassPushed = true;
           }
         }
       }
@@ -865,34 +996,51 @@
       }
 
       for (const tok of tokens) {
-        if (!lineHasUnitLabel) {
-          const cleanC = normalizeClass(tok);
-          if (!cleanC || /^\d+$/.test(cleanC)) continue;
-          if (knownClassesMap.has(cleanC)) {
-            classCandidates.push({
-              raw: tok,
-              normalized: cleanC,
-              canonical: knownClassesMap.get(cleanC),
-              confidence: conf,
-              globalX,
-              globalY,
-              regionKey: key,
-              inDb: true,
-              labeledBonus: 0
-            });
-          } else if (/^\d{2}[A-Z]{2,6}\d{1,3}[A-Z0-9]*$/.test(cleanC) && !byMssv.has(cleanC)) {
-            classCandidates.push({
-              raw: tok,
-              normalized: cleanC,
-              canonical: cleanC,
-              confidence: conf,
-              globalX,
-              globalY,
-              regionKey: key,
-              inDb: false,
-              labeledBonus: 0
-            });
-          }
+        const cleanC = normalizeClass(tok);
+        if (!cleanC || /^\d+$/.test(cleanC)) continue;
+        // Lớp đã có trong DB thì nhận luôn, kể cả dòng đó có nhãn Đơn vị/Viện
+        // (các vùng quét chồng lấn có thể ghép nhãn của dòng khác vào cùng dòng).
+        if (knownClassesMap.has(cleanC)) {
+          classCandidates.push({
+            raw: tok,
+            normalized: cleanC,
+            canonical: knownClassesMap.get(cleanC),
+            confidence: conf,
+            globalX,
+            globalY,
+            regionKey: key,
+            inDb: true,
+            labeledBonus: 0
+          });
+          lineClassPushed = true;
+        } else if (!lineHasUnitLabel && /^\d{2}[A-Z]{2,6}\d{1,3}[A-Z0-9]*$/.test(cleanC) && !byMssv.has(cleanC)) {
+          classCandidates.push({
+            raw: tok,
+            normalized: cleanC,
+            canonical: cleanC,
+            confidence: conf,
+            globalX,
+            globalY,
+            regionKey: key,
+            inDb: false,
+            labeledBonus: 0
+          });
+          lineClassPushed = true;
+        }
+      }
+
+      // 2b. Nếu dòng chưa cho ra Lớp nào: thử ghép mờ cả dòng (nhãn bị OCR sai dấu, vùng quét chồng lấn...).
+      if (!lineClassPushed) {
+        const cls = pickClassFromLine(rawText, knownClassesMap, byMssv);
+        if (cls) {
+          classCandidates.push({
+            ...cls,
+            confidence: conf,
+            globalX,
+            globalY,
+            regionKey: key,
+            labeledBonus: 0.1
+          });
         }
       }
 
@@ -1560,15 +1708,20 @@
         Math.max(12, Math.round(sourceCanvas.height * scanRect.h))
       );
 
+      const wantClass = fieldHint === "Lớp";
       const cropBlob = await new Promise((resolve) => cropCanvasEl.toBlob(resolve, "image/png"));
       releaseCanvas(cropCanvasEl);
+      let pyText = "";
+      let pyFallback = null;
       if (cropBlob) {
         const pyRes = await tryPythonCvScan(new File([cropBlob], "crop.png", { type: "image/png" }), students);
+        pyText = String(pyRes?.extracted?.raw_text || "");
+        const pyClass = pyRes?.extracted?.lop || "";
         if (pyRes && pyRes.match) {
-          return {
+          pyFallback = {
             extractedName: pyRes.extracted?.name || "",
             extractedMssv: pyRes.extracted?.mssv || "",
-            extractedClass: pyRes.extracted?.lop || "",
+            extractedClass: pyClass,
             match: {
               autoEligible: Boolean(pyRes.match.auto_eligible),
               status: pyRes.match.status || "",
@@ -1578,18 +1731,25 @@
               reason: pyRes.match.reason || ""
             }
           };
+          // Với ô Lớp: nếu Python chưa đọc ra Lớp thì vẫn chạy tiếp Tesseract thay vì trả về rỗng.
+          if (!wantClass || pyClass) {
+            return wantClass
+              ? { ...pyFallback, match: classOnlyMatch(pyClass, studentIndex) }
+              : pyFallback;
+          }
         }
       }
 
       let tempWorker = null;
       const activeWorker = sharedWorker || (typeof window.Tesseract !== "undefined" ? (tempWorker = await window.Tesseract.createWorker("vie+eng", 1)) : null);
       if (!activeWorker) {
+        if (pyFallback) return pyFallback;
         throw new Error("Không kết nối được Python CV Server và chưa có Tesseract.js.");
       }
 
       const regionRect = { key: `template_${fieldHint}`, label: fieldHint, ...scanRect };
       const variants = ["soft", "sharp", "adaptive", "inverted"];
-      const rawTexts = [];
+      const rawTexts = pyText ? [pyText] : [];
       try {
         for (const v of variants) {
           if (cancelled) break;
@@ -1600,8 +1760,10 @@
             if (txt) {
               rawTexts.push(txt);
               // Đã đủ chắc chắn thì dừng sớm cho nhanh.
-              if (fieldHint === "Lớp") {
-                if (extractClassFromTexts(rawTexts, studentIndex)) break;
+              if (wantClass) {
+                const compact = foldClassChars(rawTexts.join("\n").replace(/\d{7,}/g, " "));
+                // Chỉ dừng khi khớp đúng 1 lớp có trong DB (tránh dừng vì đoán sai mẫu).
+                if (scoreKnownClassMatches(compact, studentIndex.knownClassesMap, false).length > 0) break;
               } else if (visualMatchFromTexts(rawTexts, studentIndex)?.autoEligible) {
                 break;
               }
@@ -1614,6 +1776,16 @@
         if (tempWorker) {
           try { await tempWorker.terminate(); } catch (_) {}
         }
+      }
+
+      if (wantClass) {
+        const extractedClass = extractClassFromTexts(rawTexts, studentIndex);
+        return {
+          extractedName: "",
+          extractedMssv: "",
+          extractedClass,
+          match: classOnlyMatch(extractedClass, studentIndex)
+        };
       }
 
       const vMatch = visualMatchFromTexts(rawTexts, studentIndex);
@@ -1680,6 +1852,11 @@
           }
         }
 
+        // Chỉ khoanh ô Lớp: vẫn hiển thị kết quả đối chiếu theo Lớp thay vì để trống.
+        if (!chosen && lopRes?.match) {
+          chosen = { extractedName: "", extractedMssv: "", match: lopRes.match };
+        }
+
         const bestClassVal = extractedLop || chosen?.match?.matchedStudent?.lop || "";
         item.agg = {
           bestName: (nameRes?.extractedName || chosen?.match?.matchedStudent?.name)
@@ -1735,11 +1912,6 @@
       try {
         const pyRes = await tryPythonCvScan(ocrTargetFile, students);
         if (pyRes && pyRes.match) {
-          item.agg = {
-            bestName: pyRes.extracted?.name ? { raw: pyRes.extracted.name } : null,
-            bestMssv: pyRes.extracted?.mssv ? { raw: pyRes.extracted.mssv } : null,
-            bestClass: pyRes.extracted?.lop ? { raw: pyRes.extracted.lop } : null
-          };
           const match = {
             autoEligible: Boolean(pyRes.match.auto_eligible),
             status: pyRes.match.status || "",
@@ -1747,6 +1919,17 @@
             matchedStudent: pyRes.match.matched_student || null,
             candidates: pyRes.match.candidates || [],
             reason: pyRes.match.reason || ""
+          };
+          const matchedStu = match.matchedStudent;
+          item.agg = {
+            bestName: pyRes.extracted?.name ? { raw: pyRes.extracted.name } : null,
+            bestMssv: pyRes.extracted?.mssv ? { raw: pyRes.extracted.mssv } : null,
+            // Không để cột Lớp trống khi đã xác định được sinh viên.
+            bestClass: pyRes.extracted?.lop
+              ? { raw: pyRes.extracted.lop }
+              : matchedStu?.lop
+                ? { raw: matchedStu.lop }
+                : null
           };
           item.match = match;
           item.method = match.method;
@@ -2036,17 +2219,68 @@
       };
     }
 
-    // Đọc Lớp/Chi hội từ vùng khoanh (hỗ trợ cả khi OCR tách rời "24 DTTA 1").
+    // Đọc Lớp/Chi hội từ vùng khoanh (hỗ trợ cả khi OCR tách rời "24 DTTA 1" hoặc đọc nhầm 1-2 ký tự).
     function extractClassFromTexts(rawTexts, studentIdx) {
       const { knownClassesMap } = studentIdx;
-      const combined = rawTexts.join("\n");
-      if (!combined) return "";
-      const compact = normalizeClass(combined);
-      for (const [normKey, original] of knownClassesMap) {
-        if (normKey && compact.includes(normKey)) return original;
+      const combined = (Array.isArray(rawTexts) ? rawTexts : [rawTexts]).filter(Boolean).join("\n");
+      if (!combined.trim()) return "";
+      // Bỏ các dãy số dài (MSSV) để không nhầm thành Lớp.
+      const compact = foldClassChars(combined.replace(/\d{7,}/g, " "));
+
+      const scored = scoreKnownClassMatches(compact, knownClassesMap, true);
+      if (scored.length > 0) {
+        const key = scored[0].key;
+        return knownClassesMap.get(key) || key;
       }
+
+      // Chưa có trong danh sách: đoán theo mẫu "2 số + chữ + số".
       const m = compact.match(/\d{2}[A-Z]{2,6}\d{1,3}[A-Z0-9]*/);
       return m ? m[0] : "";
+    }
+
+    // Đối chiếu khi chỉ có Lớp: tìm đúng sinh viên thuộc lớp đọc được.
+    function classOnlyMatch(rawClass, studentIdx) {
+      const norm = normalizeClass(rawClass);
+      const pool = [];
+      const seen = new Set();
+      if (norm) {
+        for (const entry of studentIdx.indexed || []) {
+          if (entry.normClass === norm && !seen.has(entry.student.mssv)) {
+            seen.add(entry.student.mssv);
+            pool.push(entry.student);
+          }
+        }
+      }
+      if (pool.length === 1) {
+        return {
+          autoEligible: false,
+          status: "Chờ xác nhận thủ công",
+          method: "Khoanh vùng CV (Lớp)",
+          matchedStudent: null,
+          candidates: pool,
+          reason: `Đọc được Lớp "${rawClass}" khớp 1 sinh viên (${pool[0].name}) — nhấn xác nhận để lưu.`
+        };
+      }
+      if (pool.length > 1) {
+        return {
+          autoEligible: false,
+          status: "Trùng Lớp",
+          method: "Khoanh vùng CV (Lớp)",
+          matchedStudent: null,
+          candidates: pool,
+          reason: `Có ${pool.length} sinh viên thuộc Lớp "${rawClass}" — cần chọn đúng sinh viên.`
+        };
+      }
+      return {
+        autoEligible: false,
+        status: "Không tìm thấy sinh viên",
+        method: "Khoanh vùng CV (Lớp)",
+        matchedStudent: null,
+        candidates: [],
+        reason: rawClass
+          ? `Đọc được Lớp "${rawClass}" nhưng chưa có sinh viên nào thuộc lớp này.`
+          : "Vùng khoanh không đọc được Lớp/Chi hội."
+      };
     }
 
     async function scanCroppedRegionOnItem(item, normRect, autoUploadIfMatched) {
