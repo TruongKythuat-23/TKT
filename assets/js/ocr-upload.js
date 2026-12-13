@@ -1437,7 +1437,7 @@
     let tplUpHandler = null;
     let cropMoveHandler = null;
     let cropUpHandler = null;
-    const templateRegions = { name: null, mssv: null };
+    const templateRegions = { name: null, mssv: null, lop: null };
     let activeTemplateField = "name"; // "name" | "mssv"
     let samplePreviewItem = null; // Ảnh mẫu riêng ở Lần 1
     let templateConfirmed = false; // Đã nhấn Xác nhận vùng mẫu ở Lần 1 chưa
@@ -1537,7 +1537,8 @@
       templateConfirmed = false;
       templateRegions.name = null;
       templateRegions.mssv = null;
-      statusMessage = "Đã tải 1 ảnh mẫu. Hãy chọn 'Họ và tên' hoặc 'MSSV', khoanh ô trên ảnh rồi nhấn 'Xác nhận vùng mẫu'.";
+      templateRegions.lop = null;
+      statusMessage = "Đã tải 1 ảnh mẫu. Hãy chọn 'Họ và tên', 'MSSV' hoặc 'Lớp', khoanh ô trên ảnh rồi nhấn 'Xác nhận vùng mẫu'.";
       return true;
     }
 
@@ -1567,6 +1568,7 @@
           return {
             extractedName: pyRes.extracted?.name || "",
             extractedMssv: pyRes.extracted?.mssv || "",
+            extractedClass: pyRes.extracted?.lop || "",
             match: {
               autoEligible: Boolean(pyRes.match.auto_eligible),
               status: pyRes.match.status || "",
@@ -1598,7 +1600,11 @@
             if (txt) {
               rawTexts.push(txt);
               // Đã đủ chắc chắn thì dừng sớm cho nhanh.
-              if (visualMatchFromTexts(rawTexts, studentIndex)?.autoEligible) break;
+              if (fieldHint === "Lớp") {
+                if (extractClassFromTexts(rawTexts, studentIndex)) break;
+              } else if (visualMatchFromTexts(rawTexts, studentIndex)?.autoEligible) {
+                break;
+              }
             }
           } finally {
             releaseCanvas(prep.canvas);
@@ -1614,6 +1620,7 @@
       return {
         extractedName: vMatch?.extractedName || "",
         extractedMssv: vMatch?.extractedMssv || "",
+        extractedClass: extractClassFromTexts(rawTexts, studentIndex),
         match: vMatch
       };
     }
@@ -1630,10 +1637,11 @@
     }
 
     async function processOcrForSingleItem(item, sourceCanvas, ocrWorker, full5Regions) {
-      // Nếu người dùng đã khoanh vùng mẫu (chỉ cần 1 trong 2: Họ tên hoặc MSSV), chỉ quét đúng vùng đó
-      if (templateRegions.name || templateRegions.mssv) {
+      // Nếu người dùng đã khoanh vùng mẫu (Họ tên / MSSV / Lớp), chỉ quét đúng các vùng đó
+      if (templateRegions.name || templateRegions.mssv || templateRegions.lop) {
         let nameRes = null;
         let mssvRes = null;
+        let lopRes = null;
 
         if (templateRegions.mssv && !cancelled) {
           mssvRes = await scanSingleNormRect(sourceCanvas, templateRegions.mssv, ocrWorker, "MSSV");
@@ -1641,13 +1649,38 @@
         if (templateRegions.name && !cancelled && !(mssvRes?.match?.autoEligible)) {
           nameRes = await scanSingleNormRect(sourceCanvas, templateRegions.name, ocrWorker, "Họ tên");
         }
+        if (templateRegions.lop && !cancelled) {
+          lopRes = await scanSingleNormRect(sourceCanvas, templateRegions.lop, ocrWorker, "Lớp");
+        }
 
-        const chosen =
+        let chosen =
           (mssvRes?.match?.autoEligible ? mssvRes : null) ||
           (nameRes?.match?.autoEligible ? nameRes : null) ||
           mssvRes ||
           nameRes;
 
+        const extractedLop = lopRes?.extractedClass || "";
+        // Nếu chưa chắc chắn, dùng Lớp để chọn đúng 1 sinh viên trong các ứng viên.
+        if (!chosen?.match?.autoEligible && extractedLop) {
+          const pool = chosen?.match?.candidates || [];
+          const byLop = pool.filter((s) => normalizeClass(s.lop) === normalizeClass(extractedLop));
+          if (byLop.length === 1) {
+            chosen = {
+              extractedName: chosen?.extractedName || byLop[0].name,
+              extractedMssv: chosen?.extractedMssv || byLop[0].mssv,
+              match: {
+                autoEligible: true,
+                status: "Khớp vùng quét (Lớp)",
+                method: "Khoanh vùng CV (Lớp)",
+                matchedStudent: byLop[0],
+                candidates: byLop,
+                reason: ""
+              }
+            };
+          }
+        }
+
+        const bestClassVal = extractedLop || chosen?.match?.matchedStudent?.lop || "";
         item.agg = {
           bestName: (nameRes?.extractedName || chosen?.match?.matchedStudent?.name)
             ? { raw: nameRes?.extractedName || chosen?.match?.matchedStudent?.name }
@@ -1655,7 +1688,7 @@
           bestMssv: (mssvRes?.extractedMssv || chosen?.match?.matchedStudent?.mssv)
             ? { raw: mssvRes?.extractedMssv || chosen?.match?.matchedStudent?.mssv }
             : null,
-          bestClass: chosen?.match?.matchedStudent?.lop ? { raw: chosen.match.matchedStudent.lop } : null
+          bestClass: bestClassVal ? { raw: bestClassVal } : null
         };
 
         const finalMatch = chosen?.match || {
@@ -2001,6 +2034,19 @@
         extractedMssv: "",
         reason: `Vùng khoanh đọc được: "${combinedText.slice(0, 60)}" nhưng chưa khớp hồ sơ.`
       };
+    }
+
+    // Đọc Lớp/Chi hội từ vùng khoanh (hỗ trợ cả khi OCR tách rời "24 DTTA 1").
+    function extractClassFromTexts(rawTexts, studentIdx) {
+      const { knownClassesMap } = studentIdx;
+      const combined = rawTexts.join("\n");
+      if (!combined) return "";
+      const compact = normalizeClass(combined);
+      for (const [normKey, original] of knownClassesMap) {
+        if (normKey && compact.includes(normKey)) return original;
+      }
+      const m = compact.match(/\d{2}[A-Z]{2,6}\d{1,3}[A-Z0-9]*/);
+      return m ? m[0] : "";
     }
 
     async function scanCroppedRegionOnItem(item, normRect, autoUploadIfMatched) {
@@ -2422,7 +2468,7 @@
         selectedItem = visibleEntries[0].it;
         selectedItemId = selectedItem.id;
       }
-      const hasAnyTemplate = Boolean(templateRegions.name || templateRegions.mssv);
+      const hasAnyTemplate = Boolean(templateRegions.name || templateRegions.mssv || templateRegions.lop);
 
       modalTitle.textContent = "☁ UPLOAD HÀNG LOẠT GIẤY CHỨNG NHẬN";
       modalContent.innerHTML = `
@@ -2468,6 +2514,9 @@
                       <button id="btn-tpl-mode-mssv" type="button" class="btn-excel ${activeTemplateField === "mssv" ? "btn-excel-primary" : "btn-excel-secondary"}" style="font-size:12.5px; border-color:#059669; ${activeTemplateField === "mssv" ? "background:#059669; color:#fff;" : "color:#047857;"}">
                         🟩 Quét ô MSSV ${templateRegions.mssv ? "✓" : ""}
                       </button>
+                      <button id="btn-tpl-mode-lop" type="button" class="btn-excel ${activeTemplateField === "lop" ? "btn-excel-primary" : "btn-excel-secondary"}" style="font-size:12.5px; border-color:#d97706; ${activeTemplateField === "lop" ? "background:#d97706; color:#fff;" : "color:#b45309;"}">
+                        🟨 Quét ô Lớp ${templateRegions.lop ? "✓" : ""}
+                      </button>
                       ${
                         hasAnyTemplate
                           ? `<button id="btn-tpl-clear" type="button" class="btn-excel btn-excel-secondary" style="font-size:12px; color:#dc2626;">🗑 Xóa ô đã chọn</button>`
@@ -2476,9 +2525,16 @@
                     </div>
 
                     <div style="font-size:12.5px; padding:8px 10px; background:#fff; border:1px solid var(--border); border-radius:6px; line-height:1.5;">
-                      <div><strong>Đang chọn vẽ:</strong> ${activeTemplateField === "name" ? '<span style="color:#2563eb; font-weight:700;">🟦 Ô Họ và tên</span>' : '<span style="color:#059669; font-weight:700;">🟩 Ô MSSV</span>'}</div>
+                      <div><strong>Đang chọn vẽ:</strong> ${
+                        activeTemplateField === "name"
+                          ? '<span style="color:#2563eb; font-weight:700;">🟦 Ô Họ và tên</span>'
+                          : activeTemplateField === "lop"
+                            ? '<span style="color:#d97706; font-weight:700;">🟨 Ô Lớp</span>'
+                            : '<span style="color:#059669; font-weight:700;">🟩 Ô MSSV</span>'
+                      }</div>
                       <div>• Ô Họ và tên: ${templateRegions.name ? '<span style="color:#059669; font-weight:700;">Đã khoanh ✓</span>' : '<span style="color:var(--text-muted);">Chưa khoanh</span>'}</div>
                       <div>• Ô MSSV: ${templateRegions.mssv ? '<span style="color:#059669; font-weight:700;">Đã khoanh ✓</span>' : '<span style="color:var(--text-muted);">Chưa khoanh</span>'}</div>
+                      <div>• Ô Lớp: ${templateRegions.lop ? '<span style="color:#059669; font-weight:700;">Đã khoanh ✓</span>' : '<span style="color:var(--text-muted);">Chưa khoanh</span>'}</div>
                     </div>
                   </div>
                 </div>
@@ -2491,9 +2547,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 12px; background:#ecfdf5; border:1px solid #6ee7b7; border-radius:6px;">
               <div style="font-size:12.5px; color:#065f46;">
                 ✅ <strong>Đã xác nhận vùng mẫu Lần 1:</strong>
-                ${templateRegions.name ? "🟦 Ô Họ và tên" : ""}
-                ${templateRegions.name && templateRegions.mssv ? " + " : ""}
-                ${templateRegions.mssv ? "🟩 Ô MSSV" : ""}
+                ${[templateRegions.name ? "🟦 Ô Họ và tên" : "", templateRegions.mssv ? "🟩 Ô MSSV" : "", templateRegions.lop ? "🟨 Ô Lớp" : ""].filter(Boolean).join(" + ")}
               </div>
               <button id="btn-tpl-reopen" type="button" class="btn-excel btn-excel-secondary" style="padding:4px 10px; font-size:12px;">
                 ↩ Đổi ảnh mẫu / Vẽ lại ô
@@ -2638,7 +2692,7 @@
       }
 
       document.getElementById("btn-tpl-confirm")?.addEventListener("click", () => {
-        if (!templateRegions.name && !templateRegions.mssv) return;
+        if (!templateRegions.name && !templateRegions.mssv && !templateRegions.lop) return;
         templateConfirmed = true;
         statusMessage = "Lần 2: Đã xác nhận vùng mẫu! Hãy chọn hàng loạt hình ảnh để tự động quét & tải lên.";
         renderModal();
@@ -2646,7 +2700,7 @@
 
       document.getElementById("btn-tpl-reopen")?.addEventListener("click", () => {
         templateConfirmed = false;
-        statusMessage = "Lần 1: Chọn lại ảnh mẫu hoặc vẽ lại ô Họ và tên / MSSV rồi nhấn Xác nhận.";
+        statusMessage = "Lần 1: Chọn lại ảnh mẫu hoặc vẽ lại ô Họ và tên / MSSV / Lớp rồi nhấn Xác nhận.";
         renderModal();
       });
 
@@ -2665,12 +2719,12 @@
           dropZone.classList.remove("dragover");
           const added = await addFilesAndSplit(e.dataTransfer?.files);
           if (added > 0) {
-            if (templateRegions.name || templateRegions.mssv) {
+            if (templateRegions.name || templateRegions.mssv || templateRegions.lop) {
               statusMessage = `Đã thêm ${added} ảnh mới — đang tự động quét & upload theo ô mẫu đã chọn...`;
               renderModal();
               runOcrQueue();
             } else {
-              statusMessage = `Đã tải ${items.length} ảnh. Hãy chọn 'Họ và tên' hoặc 'MSSV', khoanh 1 ô trên ảnh mẫu rồi nhấn 'Bắt đầu quét hàng loạt'.`;
+              statusMessage = `Đã tải ${items.length} ảnh. Hãy chọn 'Họ và tên', 'MSSV' hoặc 'Lớp', khoanh ô trên ảnh mẫu rồi nhấn 'Bắt đầu quét hàng loạt'.`;
               renderModal();
             }
           }
@@ -2680,12 +2734,12 @@
           const added = await addFilesAndSplit(files);
           e.target.value = "";
           if (added > 0) {
-            if (templateRegions.name || templateRegions.mssv) {
+            if (templateRegions.name || templateRegions.mssv || templateRegions.lop) {
               statusMessage = `Đã thêm ${added} ảnh mới — đang tự động quét & upload theo ô mẫu đã chọn...`;
               renderModal();
               runOcrQueue();
             } else {
-              statusMessage = `Đã tải ${items.length} ảnh. Hãy chọn 'Họ và tên' hoặc 'MSSV', khoanh 1 ô trên ảnh mẫu rồi nhấn 'Bắt đầu quét hàng loạt'.`;
+              statusMessage = `Đã tải ${items.length} ảnh. Hãy chọn 'Họ và tên', 'MSSV' hoặc 'Lớp', khoanh ô trên ảnh mẫu rồi nhấn 'Bắt đầu quét hàng loạt'.`;
               renderModal();
             }
           }
@@ -2700,9 +2754,14 @@
         activeTemplateField = "mssv";
         renderModal();
       });
+      document.getElementById("btn-tpl-mode-lop")?.addEventListener("click", () => {
+        activeTemplateField = "lop";
+        renderModal();
+      });
       document.getElementById("btn-tpl-clear")?.addEventListener("click", () => {
         templateRegions.name = null;
         templateRegions.mssv = null;
+        templateRegions.lop = null;
         renderModal();
       });
       document.getElementById("btn-ocr-run-template")?.addEventListener("click", () => runOcrQueue());
@@ -2743,6 +2802,7 @@
 
           drawNorm(templateRegions.name, "#2563eb", "rgba(37, 99, 235, 0.16)", "Họ và tên");
           drawNorm(templateRegions.mssv, "#059669", "rgba(5, 150, 105, 0.16)", "MSSV");
+          drawNorm(templateRegions.lop, "#d97706", "rgba(217, 119, 6, 0.16)", "Lớp");
 
           if (tplDragging) {
             const x = Math.min(tStartX, tCurX);
@@ -2750,9 +2810,15 @@
             const w = Math.abs(tCurX - tStartX);
             const h = Math.abs(tCurY - tStartY);
             if (w >= 4 && h >= 4) {
-              ctx.fillStyle = activeTemplateField === "name" ? "rgba(37, 99, 235, 0.22)" : "rgba(5, 150, 105, 0.22)";
+              const dragColor =
+                activeTemplateField === "name"
+                  ? { fill: "rgba(37, 99, 235, 0.22)", stroke: "#2563eb" }
+                  : activeTemplateField === "lop"
+                    ? { fill: "rgba(217, 119, 6, 0.22)", stroke: "#d97706" }
+                    : { fill: "rgba(5, 150, 105, 0.22)", stroke: "#059669" };
+              ctx.fillStyle = dragColor.fill;
               ctx.fillRect(x, y, w, h);
-              ctx.strokeStyle = activeTemplateField === "name" ? "#2563eb" : "#059669";
+              ctx.strokeStyle = dragColor.stroke;
               ctx.lineWidth = 2;
               ctx.strokeRect(x, y, w, h);
             }
@@ -2801,7 +2867,9 @@
               w: Math.min(1, w / cw),
               h: Math.min(1, h / ch)
             };
-            statusMessage = `Đã chọn ô ${activeTemplateField === "name" ? "Họ và tên" : "MSSV"}! Bạn có thể thêm ảnh khác hoặc nhấn 'Bắt đầu quét hàng loạt'.`;
+            statusMessage = `Đã chọn ô ${
+              activeTemplateField === "name" ? "Họ và tên" : activeTemplateField === "lop" ? "Lớp" : "MSSV"
+            }! Bạn có thể thêm ảnh khác hoặc nhấn 'Bắt đầu quét hàng loạt'.`;
             renderModal();
           } else {
             drawSavedTemplateBoxes();
