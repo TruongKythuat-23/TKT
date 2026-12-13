@@ -3398,8 +3398,15 @@
       document.getElementById("modal-close").addEventListener("click", () => {
         appModal.classList.add("hidden");
       });
+      // Chỉ đóng modal khi nhấn chuột VÀ nhả chuột đều ở vùng nền tối,
+      // tránh trường hợp modal tự đóng khi nội dung bên trong vừa được vẽ lại.
+      let backdropMouseDown = false;
+      appModal.addEventListener("mousedown", (e) => {
+        backdropMouseDown = e.target === appModal;
+      });
       appModal.addEventListener("click", (e) => {
-        if (e.target === appModal) appModal.classList.add("hidden");
+        if (backdropMouseDown && e.target === appModal) appModal.classList.add("hidden");
+        backdropMouseDown = false;
       });
 
       function openModal(title, html) {

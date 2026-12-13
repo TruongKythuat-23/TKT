@@ -1382,6 +1382,7 @@
     let statusMessage = "Lần 1: Tải trước 1 ảnh mẫu để khoanh ô Họ và tên hoặc MSSV.";
     let processedCount = 0;
     let renderTimer = null;
+    let ocrTableFilter = null; // null | "recognized" | "notfound"
     const detailPreviewCache = new Map();
 
     // Tạo ảnh xem chi tiết sắc nét (chỉ giữ tối đa 3 ảnh gần nhất để không tốn RAM).
@@ -2189,8 +2190,7 @@
       return `<span class="badge-status badge-pending">${escapeHtml(st)}</span>`;
     }
 
-    function renderDetailPanel(item) {
-      if (!item) return "";
+    function getDetailOptionList(item) {
       const sq = foldForFilterOnly(item.searchFilter);
       const searchMatches = sq
         ? students
@@ -2202,8 +2202,46 @@
             )
             .slice(0, 50)
         : item.match?.candidates || [];
-      const optionList = searchMatches.length > 0 ? searchMatches : students.slice(0, 50);
+      return searchMatches.length > 0 ? searchMatches : students.slice(0, 50);
+    }
+
+    function buildDetailOptionsHtml(item) {
+      return (
+        `<option value="">-- Chọn tài khoản sinh viên --</option>` +
+        getDetailOptionList(item)
+          .map(
+            (s) =>
+              `<option value="${escapeHtml(s.mssv)}" ${item.selectedMssv === s.mssv ? "selected" : ""}>${escapeHtml(s.name)} | MSSV: ${escapeHtml(s.mssv)} | Lớp: ${escapeHtml(s.lop || "-")}</option>`
+          )
+          .join("")
+      );
+    }
+
+    function buildChosenStudentHtml(item) {
       const chosenStu = students.find((s) => s.mssv === item.selectedMssv) || null;
+      if (!chosenStu) return "";
+      return `<div style="font-size:12.5px; padding:6px 8px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:4px;">
+                <strong>Tài khoản đối chiếu:</strong> ${escapeHtml(chosenStu.name)} — MSSV: <strong>${escapeHtml(chosenStu.mssv)}</strong> — Lớp: <strong>${escapeHtml(chosenStu.lop || "-")}</strong>
+              </div>`;
+    }
+
+    // Cập nhật riêng phần chọn sinh viên (không vẽ lại toàn bộ modal → không bị mất focus/thoát ra).
+    function updateDetailPanelOnly(item) {
+      if (!item) return;
+      const sel = document.getElementById("ocr-detail-select");
+      if (sel) sel.innerHTML = buildDetailOptionsHtml(item);
+      const box = document.getElementById("ocr-chosen-box");
+      if (box) box.innerHTML = buildChosenStudentHtml(item);
+      const btn = document.getElementById("btn-ocr-confirm-one");
+      if (btn) {
+        const hasChosen = students.some((s) => s.mssv === item.selectedMssv);
+        btn.disabled = !hasChosen || item.uploading || item.status === "Đã lưu thành công";
+      }
+    }
+
+    function renderDetailPanel(item) {
+      if (!item) return "";
+      const hasChosen = students.some((s) => s.mssv === item.selectedMssv);
 
       return `
         <div class="excel-card" style="margin-bottom:0; background:#f8fafc;">
@@ -2240,26 +2278,14 @@
               <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
                 <input id="ocr-detail-search" type="text" class="excel-input" value="${escapeHtml(item.searchFilter)}" placeholder="Tìm tài khoản sinh viên (Tên, MSSV, Lớp)..." style="flex:1; min-width:170px; padding:5px 8px; font-size:12.5px;" />
                 <select id="ocr-detail-select" class="excel-input" style="flex:1; min-width:220px; padding:5px 8px; font-size:12.5px;">
-                  <option value="">-- Chọn tài khoản sinh viên --</option>
-                  ${optionList
-                    .map(
-                      (s) =>
-                        `<option value="${escapeHtml(s.mssv)}" ${item.selectedMssv === s.mssv ? "selected" : ""}>${escapeHtml(s.name)} | MSSV: ${escapeHtml(s.mssv)} | Lớp: ${escapeHtml(s.lop || "-")}</option>`
-                    )
-                    .join("")}
+                  ${buildDetailOptionsHtml(item)}
                 </select>
               </div>
 
-              ${
-                chosenStu
-                  ? `<div style="font-size:12.5px; padding:6px 8px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:4px;">
-                      <strong>Tài khoản đối chiếu:</strong> ${escapeHtml(chosenStu.name)} — MSSV: <strong>${escapeHtml(chosenStu.mssv)}</strong> — Lớp: <strong>${escapeHtml(chosenStu.lop || "-")}</strong>
-                    </div>`
-                  : ""
-              }
+              <div id="ocr-chosen-box">${buildChosenStudentHtml(item)}</div>
 
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
-                <button id="btn-ocr-confirm-one" type="button" class="btn-excel btn-excel-primary" style="padding:6px 12px; font-size:12.5px;" ${!chosenStu || item.uploading || item.status === "Đã lưu thành công" ? "disabled" : ""}>
+                <button id="btn-ocr-confirm-one" type="button" class="btn-excel btn-excel-primary" style="padding:6px 12px; font-size:12.5px;" ${!hasChosen || item.uploading || item.status === "Đã lưu thành công" ? "disabled" : ""}>
                   ${item.uploading ? "⏳ Đang tải lên..." : "XÁC NHẬN VÀ LƯU GIẤY CHỨNG NHẬN"}
                 </button>
                 <button id="btn-ocr-defer-one" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 12px; font-size:12.5px;" ${item.uploading ? "disabled" : ""}>
@@ -2303,12 +2329,12 @@
       const totalCount = items.length;
       const isNotFoundStatus = (st) =>
         st === "Không tìm thấy sinh viên" || st === "OCR không đọc được thông tin";
+      const isRecognizedStatus = (i) =>
+        i.agg !== null && i.status !== "Đã lưu thành công" && !isNotFoundStatus(i.status);
 
       const savedCount = items.filter((i) => i.status === "Đã lưu thành công").length;
       const notFoundCount = items.filter((i) => isNotFoundStatus(i.status)).length;
-      const recognizedCount = items.filter(
-        (i) => i.agg !== null && i.status !== "Đã lưu thành công" && !isNotFoundStatus(i.status)
-      ).length;
+      const recognizedCount = items.filter(isRecognizedStatus).length;
 
       const failedCount = items.filter((i) => i.status === "Upload thất bại").length;
       const readyAutoCount = items.filter(
@@ -2316,7 +2342,20 @@
       ).length;
 
       const pct = totalCount > 0 ? Math.round((processedCount / totalCount) * 100) : 0;
-      const selectedItem = items.find((i) => i.id === selectedItemId) || items[0] || null;
+      const visibleEntries = items
+        .map((it, idx) => ({ it, idx }))
+        .filter(({ it }) =>
+          ocrTableFilter === "recognized"
+            ? isRecognizedStatus(it)
+            : ocrTableFilter === "notfound"
+              ? isNotFoundStatus(it.status)
+              : true
+        );
+      let selectedItem = items.find((i) => i.id === selectedItemId) || items[0] || null;
+      if (ocrTableFilter && visibleEntries.length > 0 && !visibleEntries.some(({ it }) => it.id === selectedItem?.id)) {
+        selectedItem = visibleEntries[0].it;
+        selectedItemId = selectedItem.id;
+      }
       const hasAnyTemplate = Boolean(templateRegions.name || templateRegions.mssv);
 
       modalTitle.textContent = "☁ UPLOAD HÀNG LOẠT GIẤY CHỨNG NHẬN";
@@ -2407,8 +2446,12 @@
           <div class="stats-row" style="margin-bottom:0;">
             <div class="stat-cell"><div class="stat-cell-label">Tổng giấy</div><div class="stat-cell-value">${totalCount}</div></div>
             <div class="stat-cell"><div class="stat-cell-label">Đã lưu</div><div class="stat-cell-value" style="color:var(--excel-green);">${savedCount}</div></div>
-            <div class="stat-cell"><div class="stat-cell-label">Nhận diện</div><div class="stat-cell-value" style="color:var(--warning);">${recognizedCount}</div></div>
-            <div class="stat-cell"><div class="stat-cell-label">Không tìm thấy</div><div class="stat-cell-value" style="color:var(--danger);">${notFoundCount}</div></div>
+            <div class="stat-cell" id="ocr-stat-recognized" role="button" title="Nhấn để chỉ xem các mục đã nhận diện" style="cursor:pointer; ${ocrTableFilter === "recognized" ? "outline:2px solid var(--warning); background:var(--warning-bg);" : ""}">
+              <div class="stat-cell-label">Nhận diện</div><div class="stat-cell-value" style="color:var(--warning);">${recognizedCount}</div>
+            </div>
+            <div class="stat-cell" id="ocr-stat-notfound" role="button" title="Nhấn để chỉ xem các mục không tìm thấy" style="cursor:pointer; ${ocrTableFilter === "notfound" ? "outline:2px solid var(--danger); background:var(--danger-bg);" : ""}">
+              <div class="stat-cell-label">Không tìm thấy</div><div class="stat-cell-value" style="color:var(--danger);">${notFoundCount}</div>
+            </div>
           </div>
 
           <div>
@@ -2448,9 +2491,11 @@
                 ${
                   items.length === 0
                     ? `<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--text-muted);">Chưa có hình ảnh nào được chọn.</td></tr>`
-                    : items
-                        .map(
-                          (it, idx) => `
+                    : visibleEntries.length === 0
+                      ? `<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--text-muted);">Không có mục nào phù hợp bộ lọc.</td></tr>`
+                      : visibleEntries
+                          .map(
+                            ({ it, idx }) => `
                         <tr class="ocr-result-row ${selectedItem && selectedItem.id === it.id ? "ocr-row-selected" : ""}" data-id="${escapeHtml(it.id)}" style="cursor:pointer;">
                           <td class="row-num-cell">${idx + 1}</td>
                           <td style="text-align:center;">
@@ -2462,8 +2507,8 @@
                           <td>${getMatchDisplayHtml(it)}</td>
                         </tr>
                       `
-                        )
-                        .join("")
+                          )
+                          .join("")
                 }
               </tbody>
             </table>
@@ -2485,6 +2530,15 @@
     }
 
     function bindEvents(selectedItem) {
+      document.getElementById("ocr-stat-recognized")?.addEventListener("click", () => {
+        ocrTableFilter = ocrTableFilter === "recognized" ? null : "recognized";
+        renderModal();
+      });
+      document.getElementById("ocr-stat-notfound")?.addEventListener("click", () => {
+        ocrTableFilter = ocrTableFilter === "notfound" ? null : "notfound";
+        renderModal();
+      });
+
       const sampleDropZone = document.getElementById("ocr-sample-drop-zone");
       const sampleFileInp = document.getElementById("ocr-sample-file-input");
       if (sampleDropZone && sampleFileInp) {
@@ -2748,17 +2802,12 @@
             );
             if (first) selectedItem.selectedMssv = first.mssv;
           }
-          renderModal();
-          const reInp = document.getElementById("ocr-detail-search");
-          if (reInp) {
-            reInp.focus();
-            reInp.setSelectionRange(reInp.value.length, reInp.value.length);
-          }
+          updateDetailPanelOnly(selectedItem);
         });
 
         document.getElementById("ocr-detail-select")?.addEventListener("change", (e) => {
           selectedItem.selectedMssv = e.target.value;
-          renderModal();
+          updateDetailPanelOnly(selectedItem);
         });
 
         document.getElementById("btn-ocr-confirm-one")?.addEventListener("click", async () => {
