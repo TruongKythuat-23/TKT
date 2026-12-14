@@ -438,6 +438,22 @@
     return { canvas: out, skewAngle: bestAngle };
   }
 
+  // Nới rộng vùng khoanh một chút để OCR không cắt mất chữ/số ở sát mép.
+  function expandNormRect(nr, padRatio = 0.1) {
+    if (!nr) return nr;
+    const padX = Math.max(0.008, nr.w * padRatio);
+    const padY = Math.max(0.015, nr.h * padRatio);
+    const x = Math.max(0, nr.x - padX);
+    const y = Math.max(0, nr.y - padY);
+    return {
+      ...nr,
+      x,
+      y,
+      w: Math.max(0.01, Math.min(1 - x, nr.w + padX * 2)),
+      h: Math.max(0.01, Math.min(1 - y, nr.h + padY * 2))
+    };
+  }
+
   function createRegionVariant(sourceCanvas, regionRect, variant, customMinW) {
     const sx = Math.max(0, Math.round(sourceCanvas.width * regionRect.x));
     const sy = Math.max(0, Math.round(sourceCanvas.height * regionRect.y));
@@ -1305,8 +1321,10 @@
     let activeTemplateField = "name"; // "name" | "mssv" | "lop"
     let samplePreviewItem = null; // Ảnh mẫu riêng ở Lần 1
     let templateConfirmed = false; // Đã nhấn Xác nhận vùng mẫu ở Lần 1 chưa
-    let uploadYear = new Date().getFullYear(); // Năm lưu giấy chứng nhận
-    let uploadYearChecked = false; // Chỉ lưu khi admin đã tick chọn năm
+    let uploadFolderName = ""; // Tên thư mục năm đã xác nhận (vd: 2026)
+    let uploadFolderConfirmed = false; // Chỉ lưu khi đã nhập & bấm dấu tích
+    let uploadFolderEditing = false; // Đang mở ô nhập tên thư mục
+    let uploadFolderDraft = ""; // Nội dung đang nhập
     let ocrTableFilter = "all"; // "all" | "saved" | "recognized" | "notfound"
 
     async function addFilesAndSplit(fileList) {
@@ -1412,12 +1430,14 @@
     }
 
     async function scanSingleNormRect(sourceCanvas, normRect, sharedWorker, fieldHint) {
+      // Nới vùng quét để không mất chữ cuối của Họ tên / chữ số cuối của MSSV.
+      const scanRect = expandNormRect(normRect, 0.12);
       const cropCanvasEl = cropCanvas(
         sourceCanvas,
-        Math.round(sourceCanvas.width * normRect.x),
-        Math.round(sourceCanvas.height * normRect.y),
-        Math.max(12, Math.round(sourceCanvas.width * normRect.w)),
-        Math.max(12, Math.round(sourceCanvas.height * normRect.h))
+        Math.round(sourceCanvas.width * scanRect.x),
+        Math.round(sourceCanvas.height * scanRect.y),
+        Math.max(12, Math.round(sourceCanvas.width * scanRect.w)),
+        Math.max(12, Math.round(sourceCanvas.height * scanRect.h))
       );
 
       const cropBlob = await new Promise((resolve) => cropCanvasEl.toBlob(resolve, "image/png"));
@@ -1428,6 +1448,7 @@
           return {
             extractedName: pyRes.extracted?.name || "",
             extractedMssv: pyRes.extracted?.mssv || "",
+            extractedClass: pyRes.extracted?.lop || "",
             match: {
               autoEligible: Boolean(pyRes.match.auto_eligible),
               status: pyRes.match.status || "",
@@ -1446,7 +1467,7 @@
         throw new Error("Không kết nối được Python CV Server và chưa có Tesseract.js.");
       }
 
-      const regionRect = { key: `template_${fieldHint}`, label: fieldHint, ...normRect };
+      const regionRect = { key: `template_${fieldHint}`, label: fieldHint, ...scanRect };
       const variants = ["soft", "sharp", "adaptive", "inverted"];
       const rawTexts = [];
       try {
@@ -1471,11 +1492,32 @@
       const normAllText = normalizeClass(rawTexts.join(" "));
       let extractedClass = "";
       if (normAllText) {
-        let bestLen = 0;
+        const classTokens = new Set();
+        rawTexts.forEach((t) => {
+          String(t)
+            .split(/[\s,;:|/()]+/)
+            .forEach((tok) => {
+              const n = normalizeClass(tok);
+              if (n) classTokens.add(n);
+            });
+        });
+        let bestScore = 0;
         for (const [classKey, canonical] of studentIndex.knownClassesMap) {
-          if (classKey && normAllText.includes(classKey) && classKey.length > bestLen) {
+          if (!classKey) continue;
+          let score = 0;
+          if (normAllText.includes(classKey)) {
+            score = 1000 + classKey.length;
+          } else if (classKey.length >= 5) {
+            for (const tok of classTokens) {
+              if (tok.length < 4 || Math.abs(tok.length - classKey.length) > 1) continue;
+              if (levenshtein(tok, classKey) <= 1) {
+                score = Math.max(score, classKey.length);
+              }
+            }
+          }
+          if (score > bestScore) {
+            bestScore = score;
             extractedClass = canonical;
-            bestLen = classKey.length;
           }
         }
       }
@@ -1523,6 +1565,14 @@
             mssvRes ||
             nameRes;
 
+        const candidateClasses = new Set(
+          (chosen?.match?.candidates || []).map((s) => normalizeClass(s.lop)).filter(Boolean)
+        );
+        const inferredClass =
+          candidateClasses.size === 1
+            ? (chosen.match.candidates.find((s) => normalizeClass(s.lop))?.lop || "")
+            : "";
+
         item.agg = {
           bestName: (nameRes?.extractedName || chosen?.match?.matchedStudent?.name)
             ? { raw: nameRes?.extractedName || chosen?.match?.matchedStudent?.name }
@@ -1534,7 +1584,9 @@
             ? { raw: lopRes.extractedClass }
             : chosen?.match?.matchedStudent?.lop
               ? { raw: chosen.match.matchedStudent.lop }
-              : null
+              : inferredClass
+                ? { raw: inferredClass }
+                : null
         };
 
         const finalMatch = chosen?.match || {
@@ -1695,6 +1747,11 @@
       if (!combinedText) return null;
 
       const tokens = combinedText.split(/[\s,;:|/()]+/).map((t) => t.trim()).filter(Boolean);
+      const uniqueMssvFromPrefix = (candidate) => {
+        if (!candidate || candidate.length < 7) return null;
+        const matches = Array.from(byMssv.keys()).filter((k) => k.startsWith(candidate));
+        return matches.length === 1 ? matches[0] : null;
+      };
       for (const tok of tokens) {
         const cleanM = normalizeMSSV(tok);
         if (cleanM && byMssv.has(cleanM)) {
@@ -1719,6 +1776,21 @@
             candidates: [byMssv.get(fixedM)],
             extractedName: "",
             extractedMssv: fixedM,
+            reason: ""
+          };
+        }
+        // OCR đôi khi cắt mất 1-2 chữ số cuối: chỉ bổ sung khi chuỗi đọc được
+        // là tiền tố duy nhất của đúng 1 MSSV trong dữ liệu.
+        const expandedM = uniqueMssvFromPrefix(fixedM) || uniqueMssvFromPrefix(cleanM);
+        if (expandedM) {
+          return {
+            autoEligible: true,
+            status: "Khớp vùng quét (MSSV)",
+            method: "Khoanh vùng CV (MSSV)",
+            matchedStudent: byMssv.get(expandedM),
+            candidates: [byMssv.get(expandedM)],
+            extractedName: "",
+            extractedMssv: expandedM,
             reason: ""
           };
         }
@@ -1757,6 +1829,51 @@
           extractedMssv: "",
           reason: `Tìm thấy ${exactHits.length} sinh viên trùng họ tên trong vùng khoanh.`
         };
+      }
+
+      // OCR có thể cắt mất chữ cuối của Họ tên. Nếu chuỗi đọc được là tiền tố
+      // của đúng 1 hồ sơ dài hơn thì bổ sung về đúng họ tên đầy đủ.
+      if (exactHits.length === 0) {
+        const prefixHits = [];
+        const seenPrefix = new Set();
+        for (const ln of combinedText.split(/[\r\n]+/)) {
+          const cleanLn = stripNamePrefixes(ln);
+          const normLn = normalizeName(cleanLn);
+          const foldedLn = foldNameNoAccents(cleanLn);
+          if (!normLn || normLn.length < 6) continue;
+          for (const entry of indexed) {
+            const isPrefix =
+              (entry.normName && entry.normName.startsWith(normLn + " ")) ||
+              (foldedLn && entry.foldedName && entry.foldedName.startsWith(foldedLn + " "));
+            if (!isPrefix || seenPrefix.has(entry.student.mssv)) continue;
+            seenPrefix.add(entry.student.mssv);
+            prefixHits.push(entry.student);
+          }
+        }
+        if (prefixHits.length === 1) {
+          return {
+            autoEligible: true,
+            status: "Khớp vùng quét (Họ tên đầy đủ)",
+            method: "Khoanh vùng CV (Họ tên)",
+            matchedStudent: prefixHits[0],
+            candidates: prefixHits,
+            extractedName: prefixHits[0].name,
+            extractedMssv: "",
+            reason: ""
+          };
+        }
+        if (prefixHits.length > 1) {
+          return {
+            autoEligible: false,
+            status: "Trùng họ tên",
+            method: "Khoanh vùng CV (Trùng tên)",
+            matchedStudent: null,
+            candidates: prefixHits,
+            extractedName: prefixHits[0].name,
+            extractedMssv: "",
+            reason: `Họ tên đọc được có thể là tiền tố của ${prefixHits.length} hồ sơ.`
+          };
+        }
       }
 
       const lines = combinedText.split(/[\r\n]+/).map((l) => stripNamePrefixes(l)).filter(Boolean);
@@ -2007,16 +2124,49 @@
       }
     }
 
-    function formatNowFull(year) {
+    function normalizeFolderKey(value) {
+      return String(value || "")
+        .normalize("NFC")
+        .replace(/\s+/g, "")
+        .toLocaleLowerCase("vi");
+    }
+
+    function existingFolderLabels() {
+      const certs = window.SupabaseService.getState().certs || {};
+      const labels = [];
+      Object.values(certs).forEach((list) => {
+        (list || []).forEach((c) => {
+          const m = String(c.uploadedAt || "").match(/\[\[folder:([^\]]+)\]\]/);
+          if (!m) return;
+          try {
+            const label = decodeURIComponent(m[1]).trim();
+            if (label) labels.push(label);
+          } catch (_) {}
+        });
+      });
+      return labels;
+    }
+
+    // Gộp tên trùng nhau: không tính dấu cách, không phân biệt hoa/thường.
+    function resolveFolderLabel(raw) {
+      const clean = String(raw || "").normalize("NFC").replace(/\s+/g, " ").trim();
+      const key = normalizeFolderKey(clean);
+      if (!key) return "";
+      const existing = existingFolderLabels().find((l) => normalizeFolderKey(l) === key);
+      return existing || clean;
+    }
+
+    function formatNowFull(folderName) {
       const d = new Date();
       const pad = (n) => String(n).padStart(2, "0");
-      const y = Number(year) || d.getFullYear();
-      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${y} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      const base = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      const label = String(folderName || "").trim();
+      return label ? `${base} [[folder:${encodeURIComponent(label)}]]` : base;
     }
 
     async function uploadWithRetry(item, targetMssv, maxRetries) {
-      if (!uploadYearChecked) {
-        statusMessage = "⚠️ Hãy tick chọn năm ở thanh công cụ trước khi lưu giấy chứng nhận.";
+      if (!uploadFolderConfirmed || !uploadFolderName) {
+        statusMessage = "⚠️ Hãy nhập tên thư mục năm và bấm dấu ✓ trước khi lưu giấy chứng nhận.";
         renderModalThrottled();
         return false;
       }
@@ -2026,7 +2176,7 @@
       let lastErr = null;
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-          await window.SupabaseService.uploadCertificates(targetMssv, [item.file], formatNowFull(uploadYear));
+          await window.SupabaseService.uploadCertificates(targetMssv, [item.file], formatNowFull(uploadFolderName));
           sessionHashes.add(`${targetMssv}::${item.fileHash}`);
           item.uploading = false;
           item.status = "Đã lưu thành công";
@@ -2167,7 +2317,7 @@
               }
 
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
-                <button id="btn-ocr-confirm-one" type="button" class="btn-excel btn-excel-primary" style="padding:6px 12px; font-size:12.5px;" ${!chosenStu || item.uploading || item.status === "Đã lưu thành công" || !uploadYearChecked ? "disabled" : ""}>
+                <button id="btn-ocr-confirm-one" type="button" class="btn-excel btn-excel-primary" style="padding:6px 12px; font-size:12.5px;" ${!chosenStu || item.uploading || item.status === "Đã lưu thành công" || !uploadFolderConfirmed ? "disabled" : ""}>
                   ${item.uploading ? "⏳ Đang tải lên..." : "XÁC NHẬN VÀ LƯU GIẤY CHỨNG NHẬN"}
                 </button>
                 <button id="btn-ocr-defer-one" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 12px; font-size:12.5px;" ${item.uploading ? "disabled" : ""}>
@@ -2364,19 +2514,21 @@
               <button id="btn-ocr-pause" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 10px; font-size:12px;" ${!isScanning ? "disabled" : ""}>
                 ${isPaused ? "▶ Tiếp tục" : "⏸ Tạm dừng"}
               </button>
-              <button id="btn-ocr-retry-failed" type="button" class="btn-excel btn-excel-warning" style="padding:6px 10px; font-size:12px;" ${isBatchSaving || failedCount === 0 || !uploadYearChecked ? "disabled" : ""}>
+              <button id="btn-ocr-retry-failed" type="button" class="btn-excel btn-excel-warning" style="padding:6px 10px; font-size:12px;" ${isBatchSaving || failedCount === 0 || !uploadFolderConfirmed ? "disabled" : ""}>
                 🔄 Thử lại thất bại (${failedCount})
               </button>
-              <label style="display:inline-flex; align-items:center; gap:5px; padding:5px 9px; border:1.5px solid ${uploadYearChecked ? "#0284c7" : "#cbd5e1"}; border-radius:6px; background:${uploadYearChecked ? "#e0f2fe" : "#fff"}; font-size:12px; font-weight:700; cursor:pointer;" title="Tick chọn năm để xác nhận lưu giấy chứng nhận">
-                <input id="ocr-upload-year-check" type="checkbox" ${uploadYearChecked ? "checked" : ""} style="cursor:pointer;" />
-                ${uploadYear}
-              </label>
-              <button id="ocr-upload-year-prev" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 10px; font-size:12px;" title="Giảm 1 năm (${uploadYear - 1})" ${uploadYear <= 2026 ? "disabled" : ""}>
-                −
-              </button>
-              <button id="ocr-upload-year-next" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 10px; font-size:12px;" title="Chuyển sang năm tiếp theo (${uploadYear + 1})">
-                ＋
-              </button>
+              <span style="display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border:1.5px solid ${uploadFolderConfirmed ? "#16a34a" : uploadFolderEditing ? "#0284c7" : "#cbd5e1"}; border-radius:6px; background:${uploadFolderConfirmed ? "#f0fdf4" : uploadFolderEditing ? "#e0f2fe" : "#fff"}; font-size:12px; font-weight:700;">
+                <span style="color:#0369a1;">Thư mục năm:</span>
+                ${
+                  uploadFolderConfirmed
+                    ? `<span style="color:#15803d;">✓ ${escapeHtml(uploadFolderName)}</span>
+                       <button id="ocr-upload-folder-change" type="button" class="btn-excel btn-excel-secondary" style="padding:2px 8px; font-size:12px;" title="Đổi thư mục năm">＋</button>`
+                    : uploadFolderEditing
+                      ? `<button id="ocr-upload-folder-confirm" type="button" class="btn-excel btn-excel-primary" style="padding:3px 9px; font-size:13px;" title="Xác nhận thư mục">✓</button>
+                         <input id="ocr-upload-folder-input" class="excel-input" type="text" placeholder="Nhập" value="${escapeHtml(uploadFolderDraft)}" style="width:110px; padding:3px 7px; font-size:12px;" />`
+                      : `<button id="ocr-upload-folder-add" type="button" class="btn-excel btn-excel-primary" style="padding:3px 10px; font-size:13px;" title="Thêm thư mục năm">＋</button>`
+                }
+              </span>
             </div>
           </div>
 
@@ -2430,8 +2582,8 @@
 
           <div style="display:flex; justify-content:flex-end; align-items:center; gap:10px; padding-top:8px; border-top:1px solid var(--border);">
             <span style="font-size:12.5px; color:var(--text-muted);">Sẵn sàng lưu: <strong>${readyAutoCount}</strong></span>
-            ${!uploadYearChecked ? `<span style="font-size:12.5px; color:var(--danger); font-weight:700;">⚠️ Tick chọn năm ${uploadYear} để lưu</span>` : ""}
-            <button id="btn-ocr-save-eligible" type="button" class="btn-excel btn-excel-primary" style="padding:10px 22px; font-size:14px; font-weight:700;" ${isBatchSaving || readyAutoCount === 0 || !uploadYearChecked ? "disabled" : ""}>
+            ${!uploadFolderConfirmed ? `<span style="font-size:12.5px; color:var(--danger); font-weight:700;">⚠️ Nhập tên thư mục năm và bấm ✓ để lưu</span>` : ""}
+            <button id="btn-ocr-save-eligible" type="button" class="btn-excel btn-excel-primary" style="padding:10px 22px; font-size:14px; font-weight:700;" ${isBatchSaving || readyAutoCount === 0 || !uploadFolderConfirmed ? "disabled" : ""}>
               ✅ XÁC NHẬN &amp; LƯU TẤT CẢ (${readyAutoCount})
             </button>
           </div>
@@ -2654,25 +2806,46 @@
         isPaused = !isPaused;
         renderModal();
       });
-      document.getElementById("ocr-upload-year-check")?.addEventListener("change", (e) => {
-        uploadYearChecked = e.target.checked;
-        statusMessage = uploadYearChecked
-          ? `✅ Đã chọn năm ${uploadYear}: giấy chứng nhận sẽ được lưu vào năm này.`
-          : `⚠️ Chưa chọn năm: chưa thể lưu giấy chứng nhận.`;
+      const confirmUploadFolder = () => {
+        const label = resolveFolderLabel(uploadFolderDraft);
+        if (!label) {
+          statusMessage = "⚠️ Hãy nhập tên thư mục năm vào ô 'Nhập' trước khi xác nhận.";
+          renderModal();
+          return;
+        }
+        uploadFolderName = label;
+        uploadFolderConfirmed = true;
+        uploadFolderEditing = false;
+        statusMessage = `✅ Đã chọn thư mục năm ${label}: giấy chứng nhận sẽ được lưu vào thư mục này.`;
         renderModal();
-      });
-      document.getElementById("ocr-upload-year-prev")?.addEventListener("click", () => {
-        uploadYear = Math.max(2026, uploadYear - 1);
-        uploadYearChecked = false;
-        statusMessage = `Đã chuyển về năm ${uploadYear}. Tick chọn năm nếu muốn lưu vào năm này.`;
+      };
+      document.getElementById("ocr-upload-folder-add")?.addEventListener("click", () => {
+        uploadFolderEditing = true;
+        uploadFolderDraft = "";
         renderModal();
+        setTimeout(() => document.getElementById("ocr-upload-folder-input")?.focus(), 0);
       });
-      document.getElementById("ocr-upload-year-next")?.addEventListener("click", () => {
-        uploadYear += 1;
-        uploadYearChecked = false;
-        statusMessage = `Đã chuyển sang năm ${uploadYear}. Tick chọn năm nếu muốn lưu vào năm này.`;
+      document.getElementById("ocr-upload-folder-change")?.addEventListener("click", () => {
+        uploadFolderEditing = true;
+        uploadFolderDraft = uploadFolderName;
+        uploadFolderConfirmed = false;
         renderModal();
+        setTimeout(() => {
+          const input = document.getElementById("ocr-upload-folder-input");
+          input?.focus();
+          input?.select();
+        }, 0);
       });
+      document.getElementById("ocr-upload-folder-input")?.addEventListener("input", (e) => {
+        uploadFolderDraft = e.target.value;
+      });
+      document.getElementById("ocr-upload-folder-input")?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          confirmUploadFolder();
+        }
+      });
+      document.getElementById("ocr-upload-folder-confirm")?.addEventListener("click", confirmUploadFolder);
       document.getElementById("btn-ocr-toggle-debug")?.addEventListener("click", () => {
         debugMode = !debugMode;
         renderModal();

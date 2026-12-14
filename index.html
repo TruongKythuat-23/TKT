@@ -1276,7 +1276,7 @@
       let certRefPendingId = null;
       let certRefHash = null;
       let certRefThumb = "";
-      let certCleanupYear = "all";
+      let certCleanupFolder = "all";
       let certZipBusy = false;
 
       function formatBytes(n) {
@@ -1286,12 +1286,49 @@
         return `${(n / 1024 / 1024).toFixed(2)} MB`;
       }
 
-      // Năm của giấy chứng nhận được lấy từ ngày upload (dd/mm/yyyy ...).
-      // Ảnh cũ (trước năm 2026) hoặc không có năm hợp lệ được xếp vào năm 2026.
-      function getCertYear(cert) {
-        const m = String(cert?.uploadedAt || "").match(/(19|20)\d{2}/);
+      // Thư mục/năm của giấy chứng nhận: ưu tiên nhãn đã lưu khi upload,
+      // sau đó lấy từ ngày upload; ảnh cũ (trước 2026) xếp vào 2026.
+      function normalizeFolderKey(value) {
+        return String(value || "")
+          .normalize("NFC")
+          .replace(/\s+/g, "")
+          .toLocaleLowerCase("vi");
+      }
+
+      function getCertFolder(cert) {
+        const text = String(cert?.uploadedAt || "");
+        const marker = text.match(/\[\[folder:([^\]]+)\]\]/);
+        if (marker) {
+          try {
+            const label = decodeURIComponent(marker[1]).trim();
+            if (label) return label;
+          } catch (_) {}
+        }
+        const m = text.match(/(19|20)\d{2}/);
         const y = m ? Number(m[0]) : 0;
-        return y >= 2026 && y <= 2100 ? y : 2026;
+        return String(y >= 2026 && y <= 2100 ? y : 2026);
+      }
+
+      function certFolderDisplay(label) {
+        return /^\d{4}$/.test(String(label)) ? `Năm ${label}` : String(label);
+      }
+
+      // Gộp các nhãn trùng nhau (không tính dấu cách, không phân biệt hoa/thường).
+      function getCertFolderGroups(list) {
+        const map = new Map();
+        list.forEach((c) => {
+          const label = getCertFolder(c);
+          const key = normalizeFolderKey(label) || label;
+          if (!map.has(key)) map.set(key, { key, label, certs: [] });
+          map.get(key).certs.push(c);
+        });
+        const groups = Array.from(map.values());
+        if (!groups.some((g) => g.key === normalizeFolderKey("2026"))) {
+          groups.push({ key: normalizeFolderKey("2026"), label: "2026", certs: [] });
+        }
+        return groups.sort((a, b) =>
+          String(a.label).localeCompare(String(b.label), "vi", { numeric: true })
+        );
       }
 
       function sanitizeZipSegment(value, fallback = "khong_ten") {
@@ -1410,8 +1447,15 @@
         if (certZipBusy) return;
         const all = flattenCertificateList();
         const chosen =
-          certCleanupYear === "all" ? all : all.filter((c) => getCertYear(c) === Number(certCleanupYear));
+          certCleanupFolder === "all"
+            ? all
+            : all.filter((c) => normalizeFolderKey(getCertFolder(c)) === certCleanupFolder);
         if (!chosen.length) return;
+        const exportLabel =
+          certCleanupFolder === "all"
+            ? ""
+            : (getCertFolderGroups(all).find((g) => g.key === certCleanupFolder)?.label || certCleanupFolder);
+        const folderLabelByKey = new Map(getCertFolderGroups(all).map((g) => [g.key, g.label]));
 
         certZipBusy = true;
         certCleanupProgressText = "Đang chuẩn bị xuất file ZIP...";
@@ -1436,7 +1480,7 @@
               continue;
             }
 
-            const year = String(getCertYear(cert));
+            const year = String(folderLabelByKey.get(normalizeFolderKey(getCertFolder(cert))) || getCertFolder(cert));
             const studentFolder = `${sanitizeZipSegment(cert.studentName, "Khong_ten")}_${sanitizeZipSegment(cert.mssv, "khong_mssv")}`;
             const baseName = sanitizeZipSegment(cert.name, `anh_${cert.id}`);
             const ext = certFileExtension(blob.type || cert.raw?.mime_type, baseName);
@@ -1469,7 +1513,7 @@
           setTimeout(() => URL.revokeObjectURL(url), 2000);
           certCleanupStatus = {
             type: "info",
-            html: `✅ Đã xuất file ZIP cho <strong>${entries.length}</strong> hình ảnh${certCleanupYear === "all" ? "" : ` năm <strong>${certCleanupYear}</strong>`}.${skipped ? ` <strong>${skipped}</strong> ảnh không tải được nên bị bỏ qua.` : ""}`
+            html: `✅ Đã xuất file ZIP cho <strong>${entries.length}</strong> hình ảnh${exportLabel ? ` của <strong>${escapeHtml(exportLabel)}</strong>` : ""}.${skipped ? ` <strong>${skipped}</strong> ảnh không tải được nên bị bỏ qua.` : ""}`
           };
         } catch (err) {
           certCleanupStatus = { type: "error", html: `❌ Lỗi xuất ZIP: ${escapeHtml(err.message || err)}` };
@@ -1480,17 +1524,17 @@
         }
       }
 
-      function openCertYearDeleteModal(year) {
-        year = Number(year);
-        const ids = flattenCertificateList()
-          .filter((c) => getCertYear(c) === year)
-          .map((c) => c.id);
+      function openCertFolderDeleteModal(folderKey) {
+        const group = getCertFolderGroups(flattenCertificateList()).find((g) => g.key === folderKey);
+        const ids = (group?.certs || []).map((c) => c.id);
         if (!ids.length) return;
+        const label = group?.label || folderKey;
+        const folderWord = /^\d{4}$/.test(String(label)) ? `năm ${label}` : `thư mục ${label}`;
         openModal(
-          `Xóa hình ảnh năm ${year}`,
+          `Xóa hình ảnh ${/^\d{4}$/.test(String(label)) ? `năm ${label}` : label}`,
           `
           <div style="display:flex; flex-direction:column; gap:12px;">
-            <p style="font-size:14px; margin:0;">Bạn muốn xóa toàn bộ hình ảnh năm <strong>${year}</strong>?</p>
+            <p style="font-size:14px; margin:0;">Bạn muốn xóa toàn bộ hình ảnh ${escapeHtml(folderWord)}?</p>
             <p style="font-size:13px; margin:0; color:var(--danger); font-weight:600;">
               Có ${ids.length} hình ảnh. Hành động này không thể hoàn tác.
             </p>
@@ -1791,16 +1835,10 @@
           certRefThumb = "";
         }
 
-        const yearCounts = new Map();
-        all.forEach((c) => {
-          const y = getCertYear(c);
-          yearCounts.set(y, (yearCounts.get(y) || 0) + 1);
-        });
-        if (!yearCounts.has(2026)) yearCounts.set(2026, 0);
-        const years = Array.from(yearCounts.keys()).sort((a, b) => b - a);
+        const folderGroups = getCertFolderGroups(all);
 
         const filtered = filterCertificateList(all, certCleanupFilter).filter(
-          (c) => certCleanupYear === "all" || getCertYear(c) === Number(certCleanupYear)
+          (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
         );
         const totalPages = Math.max(1, Math.ceil(filtered.length / CERT_CLEANUP_PAGE_SIZE));
         certCleanupPage = Math.min(Math.max(1, certCleanupPage), totalPages);
@@ -1823,7 +1861,7 @@
                     ${escapeHtml(c.studentName || "(không có hồ sơ)")}
                   </div>
                   <div style="color:var(--text-muted); font-size:11px; margin-top:2px;">
-                    MSSV: ${escapeHtml(c.mssv)}${c.lop ? ` • ${escapeHtml(c.lop)}` : ""} • ${formatBytes(c.file_size)} • Năm ${getCertYear(c)}
+                    MSSV: ${escapeHtml(c.mssv)}${c.lop ? ` • ${escapeHtml(c.lop)}` : ""} • ${formatBytes(c.file_size)} • ${escapeHtml(certFolderDisplay(getCertFolder(c)))}
                   </div>
                   <div style="display:flex; justify-content:space-between; gap:6px; margin-top:5px;">
                     <button type="button" class="btn-excel btn-excel-secondary btn-cert-cleanup-view" data-id="${escapeHtml(c.id)}" style="padding:2px 8px; font-size:11px;">Xem</button>
@@ -1854,18 +1892,18 @@
 
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:10px; padding:8px 10px; background:#fff; border:1px solid #fecaca; border-radius:6px;">
               <span style="font-size:12.5px; font-weight:700; color:#b91c1c;">Năm:</span>
-              <button type="button" class="cert-year-chip" data-cert-year="all" style="padding:4px 12px; font-size:12.5px; font-weight:${certCleanupYear === "all" ? "700" : "600"}; border:1.5px solid ${certCleanupYear === "all" ? "#b91c1c" : "var(--excel-border)"}; border-radius:999px; background:${certCleanupYear === "all" ? "#fee2e2" : "#fff"}; color:${certCleanupYear === "all" ? "#b91c1c" : "inherit"}; cursor:pointer;">
+              <button type="button" class="cert-folder-chip" data-cert-folder="all" style="padding:4px 12px; font-size:12.5px; font-weight:${certCleanupFolder === "all" ? "700" : "600"}; border:1.5px solid ${certCleanupFolder === "all" ? "#b91c1c" : "var(--excel-border)"}; border-radius:999px; background:${certCleanupFolder === "all" ? "#fee2e2" : "#fff"}; color:${certCleanupFolder === "all" ? "#b91c1c" : "inherit"}; cursor:pointer;">
                 Tất cả (${all.length})
               </button>
-              ${years
-                .map((y) => {
-                  const active = String(certCleanupYear) === String(y);
+              ${folderGroups
+                .map((g) => {
+                  const active = certCleanupFolder === g.key;
                   return `
                     <span style="display:inline-flex; align-items:stretch; border:1.5px solid ${active ? "#b91c1c" : "var(--excel-border)"}; border-radius:999px; overflow:hidden; background:${active ? "#fee2e2" : "#fff"};">
-                      <button type="button" class="cert-year-chip" data-cert-year="${y}" style="border:0; background:transparent; padding:4px 10px; font-size:12.5px; font-weight:${active ? "700" : "600"}; color:${active ? "#b91c1c" : "inherit"}; cursor:pointer;">
-                        Năm ${y} (${yearCounts.get(y) || 0})
+                      <button type="button" class="cert-folder-chip" data-cert-folder="${escapeHtml(g.key)}" style="border:0; background:transparent; padding:4px 10px; font-size:12.5px; font-weight:${active ? "700" : "600"}; color:${active ? "#b91c1c" : "inherit"}; cursor:pointer;">
+                        ${escapeHtml(certFolderDisplay(g.label))} (${g.certs.length})
                       </button>
-                      <button type="button" class="cert-year-del" data-year="${y}" title="Xóa toàn bộ hình ảnh năm ${y}" style="border:0; border-left:1px solid #fca5a5; background:#fff1f2; color:#b91c1c; padding:2px 8px; cursor:pointer; font-size:12.5px;">
+                      <button type="button" class="cert-folder-del" data-folder="${escapeHtml(g.key)}" title="Xóa toàn bộ hình ảnh ${escapeHtml(certFolderDisplay(g.label))}" style="border:0; border-left:1px solid #fca5a5; background:#fff1f2; color:#b91c1c; padding:2px 8px; cursor:pointer; font-size:12.5px;">
                         🗑
                       </button>
                     </span>`;
@@ -1947,17 +1985,17 @@
           rerender();
         });
 
-        document.querySelectorAll("[data-cert-year]").forEach((chip) => {
+        document.querySelectorAll("[data-cert-folder]").forEach((chip) => {
           chip.addEventListener("click", () => {
-            certCleanupYear = chip.dataset.certYear === "all" ? "all" : Number(chip.dataset.certYear);
+            certCleanupFolder = chip.dataset.certFolder;
             certCleanupPage = 1;
             certCleanupSelected.clear();
             rerender();
           });
         });
 
-        document.querySelectorAll(".cert-year-del").forEach((btn) => {
-          btn.addEventListener("click", () => openCertYearDeleteModal(Number(btn.dataset.year)));
+        document.querySelectorAll(".cert-folder-del").forEach((btn) => {
+          btn.addEventListener("click", () => openCertFolderDeleteModal(btn.dataset.folder));
         });
 
         document.getElementById("cert-cleanup-export-zip")?.addEventListener("click", () => {
@@ -1978,7 +2016,7 @@
 
         document.getElementById("cert-cleanup-select-page")?.addEventListener("click", () => {
           const filtered = filterCertificateList(flattenCertificateList(), certCleanupFilter).filter(
-            (c) => certCleanupYear === "all" || getCertYear(c) === Number(certCleanupYear)
+            (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
           );
           const start = (certCleanupPage - 1) * CERT_CLEANUP_PAGE_SIZE;
           filtered.slice(start, start + CERT_CLEANUP_PAGE_SIZE).forEach((c) => certCleanupSelected.add(c.id));
@@ -2091,7 +2129,7 @@
             matches.forEach((c) => certCleanupSelected.add(c.id));
             if (matches.length) {
               const filtered = filterCertificateList(flattenCertificateList(), certCleanupFilter).filter(
-                (c) => certCleanupYear === "all" || getCertYear(c) === Number(certCleanupYear)
+                (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
               );
               const idx = filtered.findIndex((c) => c.id === matches[0].id);
               if (idx >= 0) certCleanupPage = Math.floor(idx / CERT_CLEANUP_PAGE_SIZE) + 1;
