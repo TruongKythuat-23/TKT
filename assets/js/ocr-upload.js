@@ -1301,10 +1301,13 @@
     let tplUpHandler = null;
     let cropMoveHandler = null;
     let cropUpHandler = null;
-    const templateRegions = { name: null, mssv: null };
-    let activeTemplateField = "name"; // "name" | "mssv"
+    const templateRegions = { name: null, mssv: null, lop: null };
+    let activeTemplateField = "name"; // "name" | "mssv" | "lop"
     let samplePreviewItem = null; // Ảnh mẫu riêng ở Lần 1
     let templateConfirmed = false; // Đã nhấn Xác nhận vùng mẫu ở Lần 1 chưa
+    let uploadYear = new Date().getFullYear(); // Năm lưu giấy chứng nhận
+    let uploadYearChecked = false; // Chỉ lưu khi admin đã tick chọn năm
+    let ocrTableFilter = "all"; // "all" | "saved" | "recognized" | "notfound"
 
     async function addFilesAndSplit(fileList) {
       const valid = Array.from(fileList || []).filter(
@@ -1393,6 +1396,7 @@
         samplePreviewItem = {
           file,
           thumbUrl: part.thumbUrl,
+          previewUrl: makeThumbDataUrl(rawCanvas, 1200, 0.86),
           canvas: null,
           rightHalfStartRatio: part.rightHalfStartRatio || 0
         };
@@ -1402,7 +1406,8 @@
       templateConfirmed = false;
       templateRegions.name = null;
       templateRegions.mssv = null;
-      statusMessage = "Đã tải 1 ảnh mẫu. Hãy chọn 'Họ và tên' hoặc 'MSSV', khoanh ô trên ảnh rồi nhấn 'Xác nhận vùng mẫu'.";
+      templateRegions.lop = null;
+      statusMessage = "Đã tải 1 ảnh mẫu. Hãy chọn 'Họ và tên', 'MSSV' hoặc 'Lớp', khoanh ô trên ảnh rồi nhấn 'Xác nhận vùng mẫu'.";
       return true;
     }
 
@@ -1463,9 +1468,21 @@
       }
 
       const vMatch = visualMatchFromTexts(rawTexts, studentIndex);
+      const normAllText = normalizeClass(rawTexts.join(" "));
+      let extractedClass = "";
+      if (normAllText) {
+        let bestLen = 0;
+        for (const [classKey, canonical] of studentIndex.knownClassesMap) {
+          if (classKey && normAllText.includes(classKey) && classKey.length > bestLen) {
+            extractedClass = canonical;
+            bestLen = classKey.length;
+          }
+        }
+      }
       return {
         extractedName: vMatch?.extractedName || "",
         extractedMssv: vMatch?.extractedMssv || "",
+        extractedClass,
         match: vMatch
       };
     }
@@ -1482,10 +1499,12 @@
     }
 
     async function processOcrForSingleItem(item, sourceCanvas, ocrWorker, full5Regions) {
-      // Nếu người dùng đã khoanh vùng mẫu (chỉ cần 1 trong 2: Họ tên hoặc MSSV), chỉ quét đúng vùng đó
-      if (templateRegions.name || templateRegions.mssv) {
+      // Nếu người dùng đã khoanh vùng mẫu (Họ tên / MSSV / Lớp), chỉ quét đúng các vùng đó.
+      if (templateRegions.name || templateRegions.mssv || templateRegions.lop) {
         let nameRes = null;
         let mssvRes = null;
+        let lopRes = null;
+        const hasIdentityRegion = Boolean(templateRegions.name || templateRegions.mssv);
 
         if (templateRegions.mssv && !cancelled) {
           mssvRes = await scanSingleNormRect(sourceCanvas, templateRegions.mssv, ocrWorker, "MSSV");
@@ -1493,12 +1512,16 @@
         if (templateRegions.name && !cancelled && !(mssvRes?.match?.autoEligible)) {
           nameRes = await scanSingleNormRect(sourceCanvas, templateRegions.name, ocrWorker, "Họ tên");
         }
+        if (templateRegions.lop && !cancelled) {
+          lopRes = await scanSingleNormRect(sourceCanvas, templateRegions.lop, ocrWorker, "Lớp");
+        }
 
-        const chosen =
-          (mssvRes?.match?.autoEligible ? mssvRes : null) ||
-          (nameRes?.match?.autoEligible ? nameRes : null) ||
-          mssvRes ||
-          nameRes;
+        const chosen = !hasIdentityRegion
+          ? null
+          : (mssvRes?.match?.autoEligible ? mssvRes : null) ||
+            (nameRes?.match?.autoEligible ? nameRes : null) ||
+            mssvRes ||
+            nameRes;
 
         item.agg = {
           bestName: (nameRes?.extractedName || chosen?.match?.matchedStudent?.name)
@@ -1507,16 +1530,22 @@
           bestMssv: (mssvRes?.extractedMssv || chosen?.match?.matchedStudent?.mssv)
             ? { raw: mssvRes?.extractedMssv || chosen?.match?.matchedStudent?.mssv }
             : null,
-          bestClass: chosen?.match?.matchedStudent?.lop ? { raw: chosen.match.matchedStudent.lop } : null
+          bestClass: lopRes?.extractedClass
+            ? { raw: lopRes.extractedClass }
+            : chosen?.match?.matchedStudent?.lop
+              ? { raw: chosen.match.matchedStudent.lop }
+              : null
         };
 
         const finalMatch = chosen?.match || {
           autoEligible: false,
-          status: "Không tìm thấy sinh viên",
+          status: lopRes?.extractedClass ? "Chờ xác nhận thủ công" : "Không tìm thấy sinh viên",
           method: "Ô mẫu",
           matchedStudent: null,
           candidates: [],
-          reason: "Không đọc được thông tin từ ô mẫu đã chọn."
+          reason: lopRes?.extractedClass
+            ? `Đọc được lớp "${lopRes.extractedClass}" nhưng chưa đủ Họ tên/MSSV để tự động xác định.`
+            : "Không đọc được thông tin từ ô mẫu đã chọn."
         };
         item.match = finalMatch;
         item.method = finalMatch.method;
@@ -1978,20 +2007,26 @@
       }
     }
 
-    function formatNowFull() {
+    function formatNowFull(year) {
       const d = new Date();
       const pad = (n) => String(n).padStart(2, "0");
-      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      const y = Number(year) || d.getFullYear();
+      return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${y} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
     }
 
     async function uploadWithRetry(item, targetMssv, maxRetries) {
+      if (!uploadYearChecked) {
+        statusMessage = "⚠️ Hãy tick chọn năm ở thanh công cụ trước khi lưu giấy chứng nhận.";
+        renderModalThrottled();
+        return false;
+      }
       item.uploading = true;
       item.error = "";
       renderModalThrottled();
       let lastErr = null;
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-          await window.SupabaseService.uploadCertificates(targetMssv, [item.file], formatNowFull());
+          await window.SupabaseService.uploadCertificates(targetMssv, [item.file], formatNowFull(uploadYear));
           sessionHashes.add(`${targetMssv}::${item.fileHash}`);
           item.uploading = false;
           item.status = "Đã lưu thành công";
@@ -2132,7 +2167,7 @@
               }
 
               <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
-                <button id="btn-ocr-confirm-one" type="button" class="btn-excel btn-excel-primary" style="padding:6px 12px; font-size:12.5px;" ${!chosenStu || item.uploading || item.status === "Đã lưu thành công" ? "disabled" : ""}>
+                <button id="btn-ocr-confirm-one" type="button" class="btn-excel btn-excel-primary" style="padding:6px 12px; font-size:12.5px;" ${!chosenStu || item.uploading || item.status === "Đã lưu thành công" || !uploadYearChecked ? "disabled" : ""}>
                   ${item.uploading ? "⏳ Đang tải lên..." : "XÁC NHẬN VÀ LƯU GIẤY CHỨNG NHẬN"}
                 </button>
                 <button id="btn-ocr-defer-one" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 12px; font-size:12.5px;" ${item.uploading ? "disabled" : ""}>
@@ -2172,10 +2207,20 @@
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
 
+    function isNotFoundStatus(st) {
+      return st === "Không tìm thấy sinh viên" || st === "OCR không đọc được thông tin";
+    }
+
+    function matchesOcrStat(it, kind) {
+      if (kind === "saved") return it.status === "Đã lưu thành công";
+      if (kind === "recognized")
+        return it.agg !== null && it.status !== "Đã lưu thành công" && !isNotFoundStatus(it.status);
+      if (kind === "notfound") return isNotFoundStatus(it.status);
+      return true;
+    }
+
     function renderModal() {
       const totalCount = items.length;
-      const isNotFoundStatus = (st) =>
-        st === "Không tìm thấy sinh viên" || st === "OCR không đọc được thông tin";
 
       const savedCount = items.filter((i) => i.status === "Đã lưu thành công").length;
       const notFoundCount = items.filter((i) => isNotFoundStatus(i.status)).length;
@@ -2188,9 +2233,13 @@
         (i) => i.match?.autoEligible && i.status !== "Đã lưu thành công" && !i.uploading
       ).length;
 
+      const visibleItems =
+        ocrTableFilter === "all" ? items : items.filter((it) => matchesOcrStat(it, ocrTableFilter));
+
       const pct = totalCount > 0 ? Math.round((processedCount / totalCount) * 100) : 0;
-      const selectedItem = items.find((i) => i.id === selectedItemId) || items[0] || null;
-      const hasAnyTemplate = Boolean(templateRegions.name || templateRegions.mssv);
+      const selectedItem = visibleItems.find((i) => i.id === selectedItemId) || visibleItems[0] || null;
+      const hasAnyTemplate = Boolean(templateRegions.name || templateRegions.mssv || templateRegions.lop);
+      const tplFieldLabel = (f) => (f === "name" ? "Họ và tên" : f === "mssv" ? "MSSV" : "Lớp");
 
       modalTitle.textContent = "☁ UPLOAD HÀNG LOẠT GIẤY CHỨNG NHẬN";
       modalContent.innerHTML = `
@@ -2212,7 +2261,7 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
                   <div>
                     <strong style="font-size:13.5px; color:#0369a1;">
-                      🎯 Khoanh ô mẫu trên ảnh (chỉ cần 1 trong 2: Họ và tên hoặc MSSV)
+                      🎯 Khoanh ô mẫu trên ảnh (có thể khoanh Họ và tên, MSSV, Lớp — các ô được phép chồng lên nhau)
                     </strong>
                   </div>
                   <button id="btn-tpl-confirm" type="button" class="btn-excel btn-excel-primary" style="padding:7px 14px; font-size:12.5px; font-weight:700;" ${!hasAnyTemplate ? "disabled" : ""}>
@@ -2222,8 +2271,8 @@
 
                 <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-start;">
                   <div>
-                    <div id="ocr-template-wrap" style="position:relative; display:inline-block; max-width:440px; border:2px solid #0284c7; border-radius:6px; overflow:hidden; cursor:crosshair; user-select:none; background:#fff;">
-                      <img id="ocr-template-img" src="${samplePreviewItem.thumbUrl}" alt="Ảnh mẫu" style="display:block; max-width:440px; max-height:290px; width:auto; height:auto; pointer-events:none;" />
+                    <div id="ocr-template-wrap" style="position:relative; display:inline-block; max-width:680px; border:2px solid #0284c7; border-radius:6px; overflow:hidden; cursor:crosshair; user-select:none; background:#fff;">
+                      <img id="ocr-template-img" src="${samplePreviewItem.previewUrl || samplePreviewItem.thumbUrl}" alt="Ảnh mẫu" style="display:block; max-width:100%; max-height:460px; width:auto; height:auto; pointer-events:none;" />
                       <canvas id="ocr-template-overlay" style="position:absolute; left:0; top:0; width:100%; height:100%;"></canvas>
                     </div>
                   </div>
@@ -2236,6 +2285,9 @@
                       <button id="btn-tpl-mode-mssv" type="button" class="btn-excel ${activeTemplateField === "mssv" ? "btn-excel-primary" : "btn-excel-secondary"}" style="font-size:12.5px; border-color:#059669; ${activeTemplateField === "mssv" ? "background:#059669; color:#fff;" : "color:#047857;"}">
                         🟩 Quét ô MSSV ${templateRegions.mssv ? "✓" : ""}
                       </button>
+                      <button id="btn-tpl-mode-lop" type="button" class="btn-excel ${activeTemplateField === "lop" ? "btn-excel-primary" : "btn-excel-secondary"}" style="font-size:12.5px; border-color:#d97706; ${activeTemplateField === "lop" ? "background:#d97706; color:#fff;" : "color:#b45309;"}">
+                        🟨 Quét ô Lớp ${templateRegions.lop ? "✓" : ""}
+                      </button>
                       ${
                         hasAnyTemplate
                           ? `<button id="btn-tpl-clear" type="button" class="btn-excel btn-excel-secondary" style="font-size:12px; color:#dc2626;">🗑 Xóa ô đã chọn</button>`
@@ -2244,9 +2296,16 @@
                     </div>
 
                     <div style="font-size:12.5px; padding:8px 10px; background:#fff; border:1px solid var(--border); border-radius:6px; line-height:1.5;">
-                      <div><strong>Đang chọn vẽ:</strong> ${activeTemplateField === "name" ? '<span style="color:#2563eb; font-weight:700;">🟦 Ô Họ và tên</span>' : '<span style="color:#059669; font-weight:700;">🟩 Ô MSSV</span>'}</div>
+                      <div><strong>Đang chọn vẽ:</strong> ${
+                        activeTemplateField === "name"
+                          ? '<span style="color:#2563eb; font-weight:700;">🟦 Ô Họ và tên</span>'
+                          : activeTemplateField === "mssv"
+                            ? '<span style="color:#059669; font-weight:700;">🟩 Ô MSSV</span>'
+                            : '<span style="color:#d97706; font-weight:700;">🟨 Ô Lớp</span>'
+                      }</div>
                       <div>• Ô Họ và tên: ${templateRegions.name ? '<span style="color:#059669; font-weight:700;">Đã khoanh ✓</span>' : '<span style="color:var(--text-muted);">Chưa khoanh</span>'}</div>
                       <div>• Ô MSSV: ${templateRegions.mssv ? '<span style="color:#059669; font-weight:700;">Đã khoanh ✓</span>' : '<span style="color:var(--text-muted);">Chưa khoanh</span>'}</div>
+                      <div>• Ô Lớp: ${templateRegions.lop ? '<span style="color:#059669; font-weight:700;">Đã khoanh ✓</span>' : '<span style="color:var(--text-muted);">Chưa khoanh</span>'}</div>
                     </div>
                   </div>
                 </div>
@@ -2259,9 +2318,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 12px; background:#ecfdf5; border:1px solid #6ee7b7; border-radius:6px;">
               <div style="font-size:12.5px; color:#065f46;">
                 ✅ <strong>Đã xác nhận vùng mẫu Lần 1:</strong>
-                ${templateRegions.name ? "🟦 Ô Họ và tên" : ""}
-                ${templateRegions.name && templateRegions.mssv ? " + " : ""}
-                ${templateRegions.mssv ? "🟩 Ô MSSV" : ""}
+                ${[templateRegions.name ? "🟦 Ô Họ và tên" : "", templateRegions.mssv ? "🟩 Ô MSSV" : "", templateRegions.lop ? "🟨 Ô Lớp" : ""].filter(Boolean).join(" + ")}
               </div>
               <button id="btn-tpl-reopen" type="button" class="btn-excel btn-excel-secondary" style="padding:4px 10px; font-size:12px;">
                 ↩ Đổi ảnh mẫu / Vẽ lại ô
@@ -2278,10 +2335,18 @@
           }
 
           <div class="stats-row" style="margin-bottom:0;">
-            <div class="stat-cell"><div class="stat-cell-label">Tổng giấy</div><div class="stat-cell-value">${totalCount}</div></div>
-            <div class="stat-cell"><div class="stat-cell-label">Đã lưu</div><div class="stat-cell-value" style="color:var(--excel-green);">${savedCount}</div></div>
-            <div class="stat-cell"><div class="stat-cell-label">Nhận diện</div><div class="stat-cell-value" style="color:var(--warning);">${recognizedCount}</div></div>
-            <div class="stat-cell"><div class="stat-cell-label">Không tìm thấy</div><div class="stat-cell-value" style="color:var(--danger);">${notFoundCount}</div></div>
+            <div class="stat-cell" data-ocr-stat="all" style="cursor:pointer; ${ocrTableFilter === "all" ? "outline:2px solid #0284c7; background:#f0f9ff;" : ""}" title="Nhấn để xem tất cả các hàng">
+              <div class="stat-cell-label">Tổng giấy</div><div class="stat-cell-value">${totalCount}</div>
+            </div>
+            <div class="stat-cell" data-ocr-stat="saved" style="cursor:pointer; ${ocrTableFilter === "saved" ? "outline:2px solid var(--excel-green); background:#f0fdf4;" : ""}" title="Nhấn để xem các hàng đã lưu">
+              <div class="stat-cell-label">Đã lưu</div><div class="stat-cell-value" style="color:var(--excel-green);">${savedCount}</div>
+            </div>
+            <div class="stat-cell" data-ocr-stat="recognized" style="cursor:pointer; ${ocrTableFilter === "recognized" ? "outline:2px solid var(--warning); background:#fffbeb;" : ""}" title="Nhấn để xem các hàng đã nhận diện">
+              <div class="stat-cell-label">Nhận diện</div><div class="stat-cell-value" style="color:var(--warning);">${recognizedCount}</div>
+            </div>
+            <div class="stat-cell" data-ocr-stat="notfound" style="cursor:pointer; ${ocrTableFilter === "notfound" ? "outline:2px solid var(--danger); background:#fef2f2;" : ""}" title="Nhấn để xem các hàng không tìm thấy">
+              <div class="stat-cell-label">Không tìm thấy</div><div class="stat-cell-value" style="color:var(--danger);">${notFoundCount}</div>
+            </div>
           </div>
 
           <div>
@@ -2299,13 +2364,32 @@
               <button id="btn-ocr-pause" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 10px; font-size:12px;" ${!isScanning ? "disabled" : ""}>
                 ${isPaused ? "▶ Tiếp tục" : "⏸ Tạm dừng"}
               </button>
-              <button id="btn-ocr-retry-failed" type="button" class="btn-excel btn-excel-warning" style="padding:6px 10px; font-size:12px;" ${isBatchSaving || failedCount === 0 ? "disabled" : ""}>
+              <button id="btn-ocr-retry-failed" type="button" class="btn-excel btn-excel-warning" style="padding:6px 10px; font-size:12px;" ${isBatchSaving || failedCount === 0 || !uploadYearChecked ? "disabled" : ""}>
                 🔄 Thử lại thất bại (${failedCount})
+              </button>
+              <label style="display:inline-flex; align-items:center; gap:5px; padding:5px 9px; border:1.5px solid ${uploadYearChecked ? "#0284c7" : "#cbd5e1"}; border-radius:6px; background:${uploadYearChecked ? "#e0f2fe" : "#fff"}; font-size:12px; font-weight:700; cursor:pointer;" title="Tick chọn năm để xác nhận lưu giấy chứng nhận">
+                <input id="ocr-upload-year-check" type="checkbox" ${uploadYearChecked ? "checked" : ""} style="cursor:pointer;" />
+                ${uploadYear}
+              </label>
+              <button id="ocr-upload-year-prev" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 10px; font-size:12px;" title="Giảm 1 năm (${uploadYear - 1})" ${uploadYear <= 2026 ? "disabled" : ""}>
+                −
+              </button>
+              <button id="ocr-upload-year-next" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 10px; font-size:12px;" title="Chuyển sang năm tiếp theo (${uploadYear + 1})">
+                ＋
               </button>
             </div>
           </div>
 
-          <div class="bulk-table-scroll" style="max-height:250px;">
+          ${
+            ocrTableFilter !== "all"
+              ? `<div style="display:flex; align-items:center; gap:8px; font-size:12.5px; padding:6px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px;">
+                  Đang xem: <strong>${ocrTableFilter === "saved" ? "Đã lưu" : ocrTableFilter === "recognized" ? "Nhận diện" : "Không tìm thấy"}</strong> (${visibleItems.length} hàng)
+                  <button id="ocr-clear-table-filter" type="button" class="btn-excel btn-excel-secondary" style="padding:2px 8px; font-size:11.5px;">✕ Bỏ lọc</button>
+                </div>`
+              : ""
+          }
+
+          <div class="bulk-table-scroll" id="ocr-bulk-table-scroll" style="max-height:250px;">
             <table class="excel-table">
               <thead>
                 <tr class="col-headers">
@@ -2319,9 +2403,9 @@
               </thead>
               <tbody>
                 ${
-                  items.length === 0
-                    ? `<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--text-muted);">Chưa có hình ảnh nào được chọn.</td></tr>`
-                    : items
+                  visibleItems.length === 0
+                    ? `<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--text-muted);">${items.length === 0 ? "Chưa có hình ảnh nào được chọn." : "Không có hàng nào phù hợp bộ lọc đang chọn."}</td></tr>`
+                    : visibleItems
                         .map(
                           (it, idx) => `
                         <tr class="ocr-result-row ${selectedItem && selectedItem.id === it.id ? "ocr-row-selected" : ""}" data-id="${escapeHtml(it.id)}" style="cursor:pointer;">
@@ -2346,7 +2430,8 @@
 
           <div style="display:flex; justify-content:flex-end; align-items:center; gap:10px; padding-top:8px; border-top:1px solid var(--border);">
             <span style="font-size:12.5px; color:var(--text-muted);">Sẵn sàng lưu: <strong>${readyAutoCount}</strong></span>
-            <button id="btn-ocr-save-eligible" type="button" class="btn-excel btn-excel-primary" style="padding:10px 22px; font-size:14px; font-weight:700;" ${isBatchSaving || readyAutoCount === 0 ? "disabled" : ""}>
+            ${!uploadYearChecked ? `<span style="font-size:12.5px; color:var(--danger); font-weight:700;">⚠️ Tick chọn năm ${uploadYear} để lưu</span>` : ""}
+            <button id="btn-ocr-save-eligible" type="button" class="btn-excel btn-excel-primary" style="padding:10px 22px; font-size:14px; font-weight:700;" ${isBatchSaving || readyAutoCount === 0 || !uploadYearChecked ? "disabled" : ""}>
               ✅ XÁC NHẬN &amp; LƯU TẤT CẢ (${readyAutoCount})
             </button>
           </div>
@@ -2384,7 +2469,7 @@
       }
 
       document.getElementById("btn-tpl-confirm")?.addEventListener("click", () => {
-        if (!templateRegions.name && !templateRegions.mssv) return;
+        if (!templateRegions.name && !templateRegions.mssv && !templateRegions.lop) return;
         templateConfirmed = true;
         statusMessage = "Lần 2: Đã xác nhận vùng mẫu! Hãy chọn hàng loạt hình ảnh để tự động quét & tải lên.";
         renderModal();
@@ -2392,7 +2477,7 @@
 
       document.getElementById("btn-tpl-reopen")?.addEventListener("click", () => {
         templateConfirmed = false;
-        statusMessage = "Lần 1: Chọn lại ảnh mẫu hoặc vẽ lại ô Họ và tên / MSSV rồi nhấn Xác nhận.";
+        statusMessage = "Lần 1: Chọn lại ảnh mẫu hoặc vẽ lại ô Họ và tên / MSSV / Lớp rồi nhấn Xác nhận.";
         renderModal();
       });
 
@@ -2411,12 +2496,12 @@
           dropZone.classList.remove("dragover");
           const added = await addFilesAndSplit(e.dataTransfer?.files);
           if (added > 0) {
-            if (templateRegions.name || templateRegions.mssv) {
+            if (templateRegions.name || templateRegions.mssv || templateRegions.lop) {
               statusMessage = `Đã thêm ${added} ảnh mới — đang tự động quét & upload theo ô mẫu đã chọn...`;
               renderModal();
               runOcrQueue();
             } else {
-              statusMessage = `Đã tải ${items.length} ảnh. Hãy chọn 'Họ và tên' hoặc 'MSSV', khoanh 1 ô trên ảnh mẫu rồi nhấn 'Bắt đầu quét hàng loạt'.`;
+              statusMessage = `Đã tải ${items.length} ảnh. Hãy chọn 'Họ và tên', 'MSSV' hoặc 'Lớp', khoanh 1 ô trên ảnh mẫu rồi nhấn 'Bắt đầu quét hàng loạt'.`;
               renderModal();
             }
           }
@@ -2426,12 +2511,12 @@
           const added = await addFilesAndSplit(files);
           e.target.value = "";
           if (added > 0) {
-            if (templateRegions.name || templateRegions.mssv) {
+            if (templateRegions.name || templateRegions.mssv || templateRegions.lop) {
               statusMessage = `Đã thêm ${added} ảnh mới — đang tự động quét & upload theo ô mẫu đã chọn...`;
               renderModal();
               runOcrQueue();
             } else {
-              statusMessage = `Đã tải ${items.length} ảnh. Hãy chọn 'Họ và tên' hoặc 'MSSV', khoanh 1 ô trên ảnh mẫu rồi nhấn 'Bắt đầu quét hàng loạt'.`;
+              statusMessage = `Đã tải ${items.length} ảnh. Hãy chọn 'Họ và tên', 'MSSV' hoặc 'Lớp', khoanh 1 ô trên ảnh mẫu rồi nhấn 'Bắt đầu quét hàng loạt'.`;
               renderModal();
             }
           }
@@ -2446,9 +2531,14 @@
         activeTemplateField = "mssv";
         renderModal();
       });
+      document.getElementById("btn-tpl-mode-lop")?.addEventListener("click", () => {
+        activeTemplateField = "lop";
+        renderModal();
+      });
       document.getElementById("btn-tpl-clear")?.addEventListener("click", () => {
         templateRegions.name = null;
         templateRegions.mssv = null;
+        templateRegions.lop = null;
         renderModal();
       });
       document.getElementById("btn-ocr-run-template")?.addEventListener("click", () => runOcrQueue());
@@ -2489,6 +2579,7 @@
 
           drawNorm(templateRegions.name, "#2563eb", "rgba(37, 99, 235, 0.16)", "Họ và tên");
           drawNorm(templateRegions.mssv, "#059669", "rgba(5, 150, 105, 0.16)", "MSSV");
+          drawNorm(templateRegions.lop, "#d97706", "rgba(217, 119, 6, 0.16)", "Lớp");
 
           if (tplDragging) {
             const x = Math.min(tStartX, tCurX);
@@ -2496,9 +2587,11 @@
             const w = Math.abs(tCurX - tStartX);
             const h = Math.abs(tCurY - tStartY);
             if (w >= 4 && h >= 4) {
-              ctx.fillStyle = activeTemplateField === "name" ? "rgba(37, 99, 235, 0.22)" : "rgba(5, 150, 105, 0.22)";
+              const dragStroke = activeTemplateField === "name" ? "#2563eb" : activeTemplateField === "mssv" ? "#059669" : "#d97706";
+              const dragFill = activeTemplateField === "name" ? "rgba(37, 99, 235, 0.22)" : activeTemplateField === "mssv" ? "rgba(5, 150, 105, 0.22)" : "rgba(217, 119, 6, 0.22)";
+              ctx.fillStyle = dragFill;
               ctx.fillRect(x, y, w, h);
-              ctx.strokeStyle = activeTemplateField === "name" ? "#2563eb" : "#059669";
+              ctx.strokeStyle = dragStroke;
               ctx.lineWidth = 2;
               ctx.strokeRect(x, y, w, h);
             }
@@ -2547,7 +2640,7 @@
               w: Math.min(1, w / cw),
               h: Math.min(1, h / ch)
             };
-            statusMessage = `Đã chọn ô ${activeTemplateField === "name" ? "Họ và tên" : "MSSV"}! Bạn có thể thêm ảnh khác hoặc nhấn 'Bắt đầu quét hàng loạt'.`;
+            statusMessage = `Đã chọn ô ${activeTemplateField === "name" ? "Họ và tên" : activeTemplateField === "mssv" ? "MSSV" : "Lớp"}! Bạn có thể thêm ảnh khác hoặc nhấn 'Bắt đầu quét hàng loạt'.`;
             renderModal();
           } else {
             drawSavedTemplateBoxes();
@@ -2559,6 +2652,25 @@
       document.getElementById("btn-ocr-start")?.addEventListener("click", () => runOcrQueue());
       document.getElementById("btn-ocr-pause")?.addEventListener("click", () => {
         isPaused = !isPaused;
+        renderModal();
+      });
+      document.getElementById("ocr-upload-year-check")?.addEventListener("change", (e) => {
+        uploadYearChecked = e.target.checked;
+        statusMessage = uploadYearChecked
+          ? `✅ Đã chọn năm ${uploadYear}: giấy chứng nhận sẽ được lưu vào năm này.`
+          : `⚠️ Chưa chọn năm: chưa thể lưu giấy chứng nhận.`;
+        renderModal();
+      });
+      document.getElementById("ocr-upload-year-prev")?.addEventListener("click", () => {
+        uploadYear = Math.max(2026, uploadYear - 1);
+        uploadYearChecked = false;
+        statusMessage = `Đã chuyển về năm ${uploadYear}. Tick chọn năm nếu muốn lưu vào năm này.`;
+        renderModal();
+      });
+      document.getElementById("ocr-upload-year-next")?.addEventListener("click", () => {
+        uploadYear += 1;
+        uploadYearChecked = false;
+        statusMessage = `Đã chuyển sang năm ${uploadYear}. Tick chọn năm nếu muốn lưu vào năm này.`;
         renderModal();
       });
       document.getElementById("btn-ocr-toggle-debug")?.addEventListener("click", () => {
@@ -2586,6 +2698,24 @@
         isBatchSaving = false;
         renderModal();
         if (typeof onBatchDone === "function") onBatchDone();
+      });
+
+      modalContent.querySelectorAll("[data-ocr-stat]").forEach((el) => {
+        el.addEventListener("click", () => {
+          const kind = el.dataset.ocrStat;
+          ocrTableFilter = kind;
+          const first = kind === "all" ? items[0] : items.find((it) => matchesOcrStat(it, kind));
+          if (first) selectedItemId = first.id;
+          renderModal();
+          setTimeout(() => {
+            document.getElementById("ocr-bulk-table-scroll")?.scrollIntoView({ block: "nearest" });
+          }, 0);
+        });
+      });
+
+      document.getElementById("ocr-clear-table-filter")?.addEventListener("click", () => {
+        ocrTableFilter = "all";
+        renderModal();
       });
 
       modalContent.querySelectorAll(".ocr-table-thumb").forEach((imgEl) => {

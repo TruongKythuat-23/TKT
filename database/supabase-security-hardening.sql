@@ -45,11 +45,11 @@ DECLARE
   p record;
 BEGIN
   FOR p IN
-    SELECT polname, schemaname, tablename
+    SELECT policyname, schemaname, tablename
     FROM pg_policies
     WHERE schemaname = 'public' AND 'anon' = ANY (roles)
   LOOP
-    EXECUTE format('DROP POLICY IF EXISTS %I ON %I.%I', p.polname, p.schemaname, p.tablename);
+    EXECUTE format('DROP POLICY IF EXISTS %I ON %I.%I', p.policyname, p.schemaname, p.tablename);
   END LOOP;
 END $$;
 
