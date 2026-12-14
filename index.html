@@ -1278,6 +1278,7 @@
       let certRefThumb = "";
       let certCleanupFolder = "all";
       let certZipBusy = false;
+      let certZipCancel = false;
 
       function formatBytes(n) {
         n = Number(n) || 0;
@@ -1311,6 +1312,19 @@
 
       function certFolderDisplay(label) {
         return /^\d{4}$/.test(String(label)) ? `Năm ${label}` : String(label);
+      }
+
+      function formatUploadTimestampWithFolder(dateText, folderLabel) {
+        const label = String(folderLabel || "").trim();
+        return label ? `${dateText} [[folder:${encodeURIComponent(label)}]]` : dateText;
+      }
+
+      function resolveFolderLabel(raw) {
+        const clean = String(raw || "").normalize("NFC").replace(/\s+/g, " ").trim();
+        const key = normalizeFolderKey(clean);
+        if (!key) return "2026";
+        const existing = getCertFolderGroups(flattenCertificateList()).find((g) => g.key === key);
+        return existing ? existing.label : clean;
       }
 
       // Gộp các nhãn trùng nhau (không tính dấu cách, không phân biệt hoa/thường).
@@ -1444,7 +1458,12 @@
       }
 
       async function exportCertificatesZip() {
-        if (certZipBusy) return;
+        if (certZipBusy) {
+          certZipCancel = true;
+          certCleanupProgressText = "Đang dừng xuất ZIP...";
+          updateCertCleanupProgressDom();
+          return;
+        }
         const all = flattenCertificateList();
         const chosen =
           certCleanupFolder === "all"
@@ -1458,6 +1477,7 @@
         const folderLabelByKey = new Map(getCertFolderGroups(all).map((g) => [g.key, g.label]));
 
         certZipBusy = true;
+        certZipCancel = false;
         certCleanupProgressText = "Đang chuẩn bị xuất file ZIP...";
         updateCertCleanupProgressDom();
         renderActiveTab();
@@ -1466,6 +1486,7 @@
           const usedNames = new Map();
           let skipped = 0;
           for (let i = 0; i < chosen.length; i++) {
+            if (certZipCancel) break;
             const cert = chosen[i];
             certCleanupProgressText = `Đang đóng gói ${i + 1}/${chosen.length} ảnh...`;
             updateCertCleanupProgressDom();
@@ -1498,6 +1519,10 @@
             });
             if (i % 3 === 0) await new Promise((r) => setTimeout(r, 0));
           }
+          if (certZipCancel) {
+            certCleanupStatus = { type: "info", html: "⏹ Đã dừng xuất ZIP." };
+            return;
+          }
           if (!entries.length) throw new Error("Không tải được ảnh nào để xuất ZIP.");
 
           certCleanupProgressText = `Đang tạo file ZIP (${entries.length} ảnh)...`;
@@ -1519,6 +1544,7 @@
           certCleanupStatus = { type: "error", html: `❌ Lỗi xuất ZIP: ${escapeHtml(err.message || err)}` };
         } finally {
           certZipBusy = false;
+          certZipCancel = false;
           certCleanupProgressText = "";
           renderActiveTab();
         }
@@ -1766,7 +1792,9 @@
       async function findSimilarCertificates(threshold) {
         if (certRefHash === null) throw new Error("Hãy chọn 1 ảnh mẫu trước.");
         if (certCleanupBusy) return [];
-        const all = flattenCertificateList();
+        const all = flattenCertificateList().filter(
+          (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
+        );
         const matches = [];
         certCleanupBusy = true;
         certCleanupProgressText = "Đang phân tích ảnh...";
@@ -1840,6 +1868,10 @@
         const filtered = filterCertificateList(all, certCleanupFilter).filter(
           (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
         );
+        const activeFolderLabel =
+          certCleanupFolder === "all"
+            ? ""
+            : (folderGroups.find((g) => g.key === certCleanupFolder)?.label || certCleanupFolder);
         const totalPages = Math.max(1, Math.ceil(filtered.length / CERT_CLEANUP_PAGE_SIZE));
         certCleanupPage = Math.min(Math.max(1, certCleanupPage), totalPages);
         const pageStart = (certCleanupPage - 1) * CERT_CLEANUP_PAGE_SIZE;
@@ -1883,8 +1915,8 @@
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
               <h3 style="font-size:15.5px; color:#b91c1c; margin:0;">🗑 Quản lý &amp; Xóa hình ảnh giấy chứng nhận</h3>
               <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                <button id="cert-cleanup-export-zip" type="button" class="btn-excel" style="padding:4px 10px; font-size:12px; background:#16a34a; border-color:#15803d; color:#fff;" ${all.length && !certZipBusy ? "" : "disabled"}>
-                  ${certZipBusy ? "⏳ Đang xuất ZIP..." : "⬇ Xuất file Zip"}
+                <button id="cert-cleanup-export-zip" type="button" class="btn-excel" style="padding:4px 10px; font-size:12px; background:#16a34a; border-color:#15803d; color:#fff;" ${all.length ? "" : "disabled"} title="${certZipBusy ? "Nhấn để dừng xuất ZIP" : "Xuất hình ảnh ra file ZIP"}">
+                  ${certZipBusy ? "⏹ Dừng xuất ZIP" : "⬇ Xuất file Zip"}
                 </button>
                 <button id="cert-cleanup-close" type="button" class="btn-excel btn-excel-secondary" style="padding:4px 10px; font-size:12px;">✕ Đóng</button>
               </div>
@@ -1935,7 +1967,7 @@
 
             <div style="padding:10px; background:#fff; border:1px dashed #fca5a5; border-radius:6px; margin-bottom:12px;">
               <div style="font-weight:700; font-size:13px; color:#b91c1c; margin-bottom:6px;">
-                🧠 Kéo 1 hình từ danh sách bên dưới lên ô này để nhận diện giấy chứng nhận giống nhau
+                🧠 Kéo 1 hình từ danh sách bên dưới lên ô này để nhận diện giấy chứng nhận giống nhau${activeFolderLabel ? ` trong ${escapeHtml(certFolderDisplay(activeFolderLabel))}` : ""}
               </div>
               <div id="cert-cleanup-ref-drop" style="display:flex; align-items:center; gap:10px; padding:8px; border:2px dashed #b91c1c; border-radius:6px; background:#fff; min-height:64px; cursor:copy;">
                 ${
@@ -1990,6 +2022,9 @@
             certCleanupFolder = chip.dataset.certFolder;
             certCleanupPage = 1;
             certCleanupSelected.clear();
+            certRefPendingId = null;
+            certRefHash = null;
+            certRefThumb = "";
             rerender();
           });
         });
@@ -2178,6 +2213,11 @@
         updateFormulaBar("D4", `=TRA_CUU(MSSV_HOAC_HO_TEN, UPLOAD_GIAY_CHUNG_NHAN, XOA_TAI_KHOAN)`);
         const students = getStudents();
         const certs = getCerts();
+        const uploadFolderGroups = getCertFolderGroups(flattenCertificateList());
+        const selectedUploadFolder =
+          certCleanupFolder !== "all"
+            ? (uploadFolderGroups.find((g) => g.key === certCleanupFolder)?.label || "2026")
+            : (uploadFolderGroups[0]?.label || "2026");
         const foundStu = lookupResultMssv
           ? students.find((s) => s.mssv === lookupResultMssv)
           : null;
@@ -2266,6 +2306,18 @@
                   📤 Upload hình ảnh Giấy chứng nhận cho ${escapeHtml(foundStu.name)} (${escapeHtml(foundStu.mssv)})
                 </div>
                 <div class="toolbar-row">
+                  <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600;">
+                    Thư mục:
+                    <input id="cert-upload-folder" class="excel-input" list="cert-upload-folder-options" value="${escapeHtml(selectedUploadFolder)}" placeholder="Nhập" style="min-width:150px;" />
+                    <datalist id="cert-upload-folder-options">
+                      ${uploadFolderGroups
+                        .map(
+                          (g) =>
+                            `<option value="${escapeHtml(g.label)}">${escapeHtml(certFolderDisplay(g.label))} (${g.certs.length})</option>`
+                        )
+                        .join("")}
+                    </datalist>
+                  </label>
                   <input id="cert-file-input" type="file" accept="image/*" multiple class="excel-input" />
                 </div>
               </div>
@@ -2627,11 +2679,12 @@
             const files = Array.from(e.target.files || []);
             if (files.length === 0) return;
             try {
-              const now = formatDateTimeNow().full;
+              const folder = resolveFolderLabel(document.getElementById("cert-upload-folder")?.value || selectedUploadFolder);
+              const now = formatUploadTimestampWithFolder(formatDateTimeNow().full, folder);
               await window.SupabaseService.uploadCertificates(foundStu.mssv, files, now);
               lookupStatusBanner = {
                 type: "success",
-                html: `<span>✅ Đã tải lên Supabase Storage và lưu <strong>${files.length}</strong> hình ảnh giấy chứng nhận cho <strong>${escapeHtml(foundStu.name)}</strong> (${escapeHtml(foundStu.mssv)}).</span>`
+                html: `<span>✅ Đã tải lên Supabase Storage và lưu <strong>${files.length}</strong> hình ảnh giấy chứng nhận cho <strong>${escapeHtml(foundStu.name)}</strong> (${escapeHtml(foundStu.mssv)}) vào thư mục <strong>${escapeHtml(folder)}</strong>.</span>`
               };
               renderAdminLookup(ws);
             } catch (err) {

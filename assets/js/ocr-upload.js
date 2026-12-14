@@ -1098,6 +1098,22 @@
     if (effectiveNameMatches.length === 1) {
       const matchedStu = effectiveNameMatches[0];
       const classMatch = !ocrClass || normalizeClass(matchedStu.lop) === ocrClass;
+      if (!classMatch) {
+        return {
+          method: "Họ tên + Lớp (Mâu thuẫn)",
+          status: "Chờ xác nhận thủ công",
+          autoEligible: false,
+          matchedStudent: null,
+          candidates: effectiveNameMatches,
+          fieldCheck: {
+            name: isExactAccentedName ? "KHỚP" : "KHỚP (KHÔNG DẤU)",
+            mssv: ocrMssv ? "CHƯA KHỚP" : "KHÔNG CÓ TRÊN ẢNH",
+            lop: "KHÔNG KHỚP"
+          },
+          conclusion: "HỌ TÊN KHỚP NHƯNG LỚP TRÊN ẢNH KHÔNG KHỚP.",
+          reason: `Lớp đọc được "${ocrClass}" không khớp lớp ${matchedStu.lop} của hồ sơ cùng họ tên.`
+        };
+      }
       return {
         method: isExactAccentedName ? "Chỉ Họ tên" : "Chỉ Họ tên (Không dấu)",
         status: "Khớp Họ tên",
@@ -1310,6 +1326,7 @@
     let debugMode = false;
     let cancelled = false;
     let worker = null;
+    let workerPool = [];
     let statusMessage = "Lần 1: Tải trước 1 ảnh mẫu để khoanh ô Họ và tên hoặc MSSV.";
     let processedCount = 0;
     let renderTimer = null;
@@ -1429,7 +1446,7 @@
       return true;
     }
 
-    async function scanSingleNormRect(sourceCanvas, normRect, sharedWorker, fieldHint) {
+    async function scanSingleNormRect(sourceCanvas, normRect, sharedWorker, fieldHint, classHint = "") {
       // Nới vùng quét để không mất chữ cuối của Họ tên / chữ số cuối của MSSV.
       const scanRect = expandNormRect(normRect, 0.12);
       const cropCanvasEl = cropCanvas(
@@ -1488,7 +1505,7 @@
         }
       }
 
-      const vMatch = visualMatchFromTexts(rawTexts, studentIndex);
+      const vMatch = visualMatchFromTexts(rawTexts, studentIndex, classHint);
       const normAllText = normalizeClass(rawTexts.join(" "));
       let extractedClass = "";
       if (normAllText) {
@@ -1548,14 +1565,15 @@
         let lopRes = null;
         const hasIdentityRegion = Boolean(templateRegions.name || templateRegions.mssv);
 
-        if (templateRegions.mssv && !cancelled) {
-          mssvRes = await scanSingleNormRect(sourceCanvas, templateRegions.mssv, ocrWorker, "MSSV");
-        }
-        if (templateRegions.name && !cancelled && !(mssvRes?.match?.autoEligible)) {
-          nameRes = await scanSingleNormRect(sourceCanvas, templateRegions.name, ocrWorker, "Họ tên");
-        }
         if (templateRegions.lop && !cancelled) {
           lopRes = await scanSingleNormRect(sourceCanvas, templateRegions.lop, ocrWorker, "Lớp");
+        }
+        const classHint = normalizeClass(lopRes?.extractedClass || "");
+        if (templateRegions.mssv && !cancelled) {
+          mssvRes = await scanSingleNormRect(sourceCanvas, templateRegions.mssv, ocrWorker, "MSSV", classHint);
+        }
+        if (templateRegions.name && !cancelled && !(mssvRes?.match?.autoEligible)) {
+          nameRes = await scanSingleNormRect(sourceCanvas, templateRegions.name, ocrWorker, "Họ tên", classHint);
         }
 
         const chosen = !hasIdentityRegion
@@ -1589,7 +1607,28 @@
                 : null
         };
 
-        const finalMatch = chosen?.match || {
+        let resolvedMatch = chosen?.match || null;
+        if (
+          resolvedMatch &&
+          !resolvedMatch.matchedStudent &&
+          resolvedMatch.candidates?.length &&
+          classHint
+        ) {
+          const byClass = resolvedMatch.candidates.filter((s) => normalizeClass(s.lop) === classHint);
+          if (byClass.length === 1) {
+            resolvedMatch = {
+              ...resolvedMatch,
+              autoEligible: true,
+              status: "Khớp Họ tên + Lớp",
+              method: "Ô mẫu (Họ tên + Lớp)",
+              matchedStudent: byClass[0],
+              candidates: byClass,
+              reason: ""
+            };
+          }
+        }
+
+        const finalMatch = resolvedMatch || {
           autoEligible: false,
           status: lopRes?.extractedClass ? "Chờ xác nhận thủ công" : "Không tìm thấy sinh viên",
           method: "Ô mẫu",
@@ -1741,70 +1780,97 @@
         .replace(/[^A-Z0-9]/g, "");
     }
 
-    function visualMatchFromTexts(rawTexts, studentIdx) {
+    function visualMatchFromTexts(rawTexts, studentIdx, classHint = "") {
       const { byMssv, indexed } = studentIdx;
       const combinedText = rawTexts.join("\n").trim();
       if (!combinedText) return null;
+      const normClassHint = normalizeClass(classHint);
 
-      const tokens = combinedText.split(/[\s,;:|/()]+/).map((t) => t.trim()).filter(Boolean);
-      const uniqueMssvFromPrefix = (candidate) => {
-        if (!candidate || candidate.length < 7) return null;
-        const matches = Array.from(byMssv.keys()).filter((k) => k.startsWith(candidate));
-        return matches.length === 1 ? matches[0] : null;
+      const mssvResult = (key) => ({
+        autoEligible: true,
+        status: "Khớp vùng quét (MSSV)",
+        method: "Khoanh vùng CV (MSSV)",
+        matchedStudent: byMssv.get(key),
+        candidates: [byMssv.get(key)],
+        extractedName: "",
+        extractedMssv: key,
+        reason: ""
+      });
+
+      const mssvCandidates = new Set();
+      const addMssvCandidate = (value) => {
+        const digits = String(value || "").replace(/\D/g, "");
+        if (digits.length >= 4) mssvCandidates.add(digits);
       };
-      for (const tok of tokens) {
-        const cleanM = normalizeMSSV(tok);
-        if (cleanM && byMssv.has(cleanM)) {
-          return {
-            autoEligible: true,
-            status: "Khớp vùng quét (MSSV)",
-            method: "Khoanh vùng CV (MSSV)",
-            matchedStudent: byMssv.get(cleanM),
-            candidates: [byMssv.get(cleanM)],
-            extractedName: "",
-            extractedMssv: cleanM,
-            reason: ""
-          };
+      for (const tok of combinedText.split(/[\s,;:|/()]+/)) {
+        addMssvCandidate(normalizeMSSV(tok));
+        addMssvCandidate(fixOcrConfusablesForMssv(tok));
+      }
+      // Ghép các cụm số liền nhau trong cùng một dòng OCR (trường hợp số bị tách).
+      for (const text of rawTexts) {
+        const runs = String(text)
+          .split(/[\s,;:|/()]+/)
+          .map((tok) => String(fixOcrConfusablesForMssv(tok) || "").replace(/\D/g, ""))
+          .filter((r) => r.length >= 4);
+        for (let i = 0; i < runs.length; i++) {
+          addMssvCandidate(runs[i]);
+          if (runs[i + 1]) addMssvCandidate(runs[i] + runs[i + 1]);
         }
-        const fixedM = fixOcrConfusablesForMssv(tok);
-        if (fixedM && fixedM.length >= 6 && byMssv.has(fixedM)) {
-          return {
-            autoEligible: true,
-            status: "Khớp vùng quét (MSSV)",
-            method: "Khoanh vùng CV (MSSV)",
-            matchedStudent: byMssv.get(fixedM),
-            candidates: [byMssv.get(fixedM)],
-            extractedName: "",
-            extractedMssv: fixedM,
-            reason: ""
-          };
+      }
+
+      const orderedCandidates = Array.from(mssvCandidates).sort((a, b) => b.length - a.length);
+      // 1) Khớp chính xác trước (ưu tiên chuỗi dài nhất).
+      for (const cand of orderedCandidates) {
+        if (byMssv.has(cand)) return mssvResult(cand);
+      }
+      // 2) Bổ sung số bị thiếu nếu chuỗi là tiền tố duy nhất (ưu tiên đúng Lớp).
+      for (const cand of orderedCandidates) {
+        let matches = Array.from(byMssv.keys()).filter((k) => k.startsWith(cand));
+        if (normClassHint) {
+          const byClass = matches.filter((k) => normalizeClass(byMssv.get(k).lop) === normClassHint);
+          if (byClass.length) matches = byClass;
         }
-        // OCR đôi khi cắt mất 1-2 chữ số cuối: chỉ bổ sung khi chuỗi đọc được
-        // là tiền tố duy nhất của đúng 1 MSSV trong dữ liệu.
-        const expandedM = uniqueMssvFromPrefix(fixedM) || uniqueMssvFromPrefix(cleanM);
-        if (expandedM) {
-          return {
-            autoEligible: true,
-            status: "Khớp vùng quét (MSSV)",
-            method: "Khoanh vùng CV (MSSV)",
-            matchedStudent: byMssv.get(expandedM),
-            candidates: [byMssv.get(expandedM)],
-            extractedName: "",
-            extractedMssv: expandedM,
-            reason: ""
-          };
+        if (matches.length === 1) return mssvResult(matches[0]);
+      }
+      // 3) Chấp nhận sai lệch nhỏ (1 ký tự, hoặc 2 ký tự nếu trùng Lớp).
+      for (const cand of orderedCandidates.slice(0, 6)) {
+        let best = [];
+        let bestScore = Infinity;
+        for (const [key, stu] of byMssv) {
+          if (Math.abs(key.length - cand.length) > 2) continue;
+          const dist = levenshtein(cand, key);
+          if (dist > 2) continue;
+          const sameClass = normClassHint && normalizeClass(stu.lop) === normClassHint;
+          const score = dist - (sameClass ? 0.5 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            best = [{ key, dist, sameClass }];
+          } else if (score === bestScore) {
+            best.push({ key, dist, sameClass });
+          }
+        }
+        if (best.length === 1 && (best[0].dist <= 1 || (best[0].dist === 2 && best[0].sameClass))) {
+          return mssvResult(best[0].key);
+        }
+        if (best.length > 1) {
+          const byClass = best.filter((b) => b.sameClass);
+          if (byClass.length === 1 && byClass[0].dist <= 2) return mssvResult(byClass[0].key);
         }
       }
 
       const normFull = ` ${normalizeName(combinedText.replace(/[\r\n]+/g, " "))} `;
       const foldedFull = ` ${foldNameNoAccents(combinedText.replace(/[\r\n]+/g, " "))} `;
-      const exactHits = [];
+      let exactHits = [];
       for (const entry of indexed) {
         if (entry.normName && normFull.includes(` ${entry.normName} `)) {
           exactHits.push(entry.student);
         } else if (entry.foldedName && entry.foldedName.includes(" ") && foldedFull.includes(` ${entry.foldedName} `)) {
           exactHits.push(entry.student);
         }
+      }
+      if (exactHits.length > 1 && normClassHint) {
+        const byClass = exactHits.filter((s) => normalizeClass(s.lop) === normClassHint);
+        if (byClass.length === 1) exactHits = byClass;
       }
       if (exactHits.length === 1) {
         return {
@@ -1834,7 +1900,7 @@
       // OCR có thể cắt mất chữ cuối của Họ tên. Nếu chuỗi đọc được là tiền tố
       // của đúng 1 hồ sơ dài hơn thì bổ sung về đúng họ tên đầy đủ.
       if (exactHits.length === 0) {
-        const prefixHits = [];
+        let prefixHits = [];
         const seenPrefix = new Set();
         for (const ln of combinedText.split(/[\r\n]+/)) {
           const cleanLn = stripNamePrefixes(ln);
@@ -1849,6 +1915,10 @@
             seenPrefix.add(entry.student.mssv);
             prefixHits.push(entry.student);
           }
+        }
+        if (prefixHits.length > 1 && normClassHint) {
+          const byClass = prefixHits.filter((s) => normalizeClass(s.lop) === normClassHint);
+          if (byClass.length === 1) prefixHits = byClass;
         }
         if (prefixHits.length === 1) {
           return {
@@ -2062,50 +2132,62 @@
       statusMessage = "Đang khởi tạo bộ quét CV AI (Python / Tesseract.js)...";
       renderModal();
 
-      try {
-        if (typeof window.Tesseract !== "undefined") {
-          try {
-            worker = await window.Tesseract.createWorker("vie+eng", 1, {
-              logger: (m) => {
-                if (cancelled) return;
-                if (m && m.status === "loading language traineddata") {
-                  statusMessage = `Đang tải dữ liệu ngôn ngữ vie+eng (${Math.round((m.progress || 0) * 100)}%)...`;
-                  const el = document.getElementById("ocr-status-text");
-                  if (el) el.textContent = statusMessage;
-                }
-              }
-            });
-          } catch (_) {
-            worker = null;
-          }
-        }
-
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const runWorkerLoop = async (wk) => {
         while (!cancelled) {
           if (isPaused) {
-            statusMessage = "⏸ Đã tạm dừng xử lý OCR. Nhấn Tiếp tục để chạy tiếp.";
-            renderModal();
-            await new Promise((r) => setTimeout(r, 300));
+            statusMessage = "⏸ Đã tạm dừng xử lý. Nhấn Bắt đầu để chạy tiếp.";
+            renderModalThrottled();
+            await sleep(250);
             continue;
           }
-
-          const nextItem = items.find((i) => i.status === "Chờ OCR");
+          const nextItem = items.find((i) => i.status === "Chờ OCR" && !i._processing);
           if (!nextItem) break;
-
-          statusMessage = `Đang phân tích & OCR giấy ${processedCount + 1}/${items.length} (${nextItem.partLabel})...`;
+          nextItem._processing = true;
+          statusMessage = `Đang phân tích ${processedCount + 1}/${items.length} (${nextItem.partLabel})...`;
           renderModalThrottled();
-
           try {
-            await runOcrForSingleItem(nextItem, worker, debugMode);
+            await runOcrForSingleItem(nextItem, wk, debugMode);
           } catch (err) {
             nextItem.status = "OCR không đọc được thông tin";
             nextItem.method = "Lỗi OCR";
             nextItem.error = err.message || "Lỗi xử lý ảnh";
+          } finally {
+            nextItem._processing = false;
           }
-
           processedCount += 1;
           renderModalThrottled();
-          await new Promise((r) => setTimeout(r, BATCH_YIELD_MS));
+          await sleep(BATCH_YIELD_MS);
         }
+      };
+
+      try {
+        const pendingCount = items.filter((i) => i.status === "Chờ OCR").length;
+        const concurrency = Math.max(1, Math.min(3, pendingCount || 1));
+        workerPool = [];
+        if (typeof window.Tesseract !== "undefined") {
+          for (let w = 0; w < concurrency; w++) {
+            try {
+              const wk = await window.Tesseract.createWorker("vie+eng", 1, {
+                logger: (m) => {
+                  if (cancelled) return;
+                  if (m && m.status === "loading language traineddata") {
+                    statusMessage = `Đang tải dữ liệu ngôn ngữ vie+eng (${Math.round((m.progress || 0) * 100)}%)...`;
+                    const el = document.getElementById("ocr-status-text");
+                    if (el) el.textContent = statusMessage;
+                  }
+                }
+              });
+              workerPool.push(wk);
+            } catch (_) {}
+          }
+        }
+        worker = workerPool[0] || null;
+
+        const runners = workerPool.length
+          ? workerPool.map((wk) => runWorkerLoop(wk))
+          : [runWorkerLoop(null)];
+        await Promise.all(runners);
 
         if (!cancelled) {
           statusMessage = "Hoàn tất nhận diện! Kiểm tra bảng kết quả bên dưới.";
@@ -2115,12 +2197,15 @@
       } finally {
         isScanning = false;
         isPaused = false;
-        if (worker) {
-          try { await worker.terminate(); } catch (e) {}
-          worker = null;
+        for (const wk of workerPool) {
+          try { await wk.terminate(); } catch (_) {}
         }
-        renderModal();
-        if (typeof onBatchDone === "function") onBatchDone();
+        workerPool = [];
+        worker = null;
+        if (!cancelled) {
+          renderModal();
+          if (typeof onBatchDone === "function") onBatchDone();
+        }
       }
     }
 
@@ -2361,6 +2446,10 @@
       return st === "Không tìm thấy sinh viên" || st === "OCR không đọc được thông tin";
     }
 
+    function isFailedItem(it) {
+      return it.status === "Upload thất bại" || it.status === "OCR không đọc được thông tin";
+    }
+
     function matchesOcrStat(it, kind) {
       if (kind === "saved") return it.status === "Đã lưu thành công";
       if (kind === "recognized")
@@ -2378,7 +2467,7 @@
         (i) => i.agg !== null && i.status !== "Đã lưu thành công" && !isNotFoundStatus(i.status)
       ).length;
 
-      const failedCount = items.filter((i) => i.status === "Upload thất bại").length;
+      const failedCount = items.filter(isFailedItem).length;
       const readyAutoCount = items.filter(
         (i) => i.match?.autoEligible && i.status !== "Đã lưu thành công" && !i.uploading
       ).length;
@@ -2508,14 +2597,14 @@
               <div class="ocr-progress-bar-fill" id="ocr-progress-fill" style="width:${pct}%;"></div>
             </div>
             <div class="toolbar-row" style="margin-top:6px;">
-              <button id="btn-ocr-start" type="button" class="btn-excel btn-excel-primary" style="padding:6px 10px; font-size:12px;" ${isScanning || items.every((i) => i.status !== "Chờ OCR") ? "disabled" : ""}>
+              <button id="btn-ocr-start" type="button" class="btn-excel btn-excel-primary" style="padding:6px 10px; font-size:12px;" ${(isScanning && !isPaused) || items.every((i) => i.status !== "Chờ OCR") ? "disabled" : ""}>
                 ▶ Bắt đầu
               </button>
               <button id="btn-ocr-pause" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 10px; font-size:12px;" ${!isScanning ? "disabled" : ""}>
                 ${isPaused ? "▶ Tiếp tục" : "⏸ Tạm dừng"}
               </button>
-              <button id="btn-ocr-retry-failed" type="button" class="btn-excel btn-excel-warning" style="padding:6px 10px; font-size:12px;" ${isBatchSaving || failedCount === 0 || !uploadFolderConfirmed ? "disabled" : ""}>
-                🔄 Thử lại thất bại (${failedCount})
+              <button id="btn-ocr-retry-failed" type="button" class="btn-excel btn-excel-warning" style="padding:6px 10px; font-size:12px;" ${isBatchSaving || isScanning || failedCount === 0 || !uploadFolderConfirmed ? "disabled" : ""}>
+                🔄 Thử lại (${failedCount})
               </button>
               <span style="display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border:1.5px solid ${uploadFolderConfirmed ? "#16a34a" : uploadFolderEditing ? "#0284c7" : "#cbd5e1"}; border-radius:6px; background:${uploadFolderConfirmed ? "#f0fdf4" : uploadFolderEditing ? "#e0f2fe" : "#fff"}; font-size:12px; font-weight:700;">
                 <span style="color:#0369a1;">Thư mục năm:</span>
@@ -2801,7 +2890,17 @@
         window.addEventListener("mouseup", tplUpHandler);
       }
 
-      document.getElementById("btn-ocr-start")?.addEventListener("click", () => runOcrQueue());
+      document.getElementById("btn-ocr-start")?.addEventListener("click", () => {
+        if (isScanning) {
+          if (isPaused) {
+            isPaused = false;
+            statusMessage = "▶ Tiếp tục quét...";
+            renderModal();
+          }
+          return;
+        }
+        runOcrQueue();
+      });
       document.getElementById("btn-ocr-pause")?.addEventListener("click", () => {
         isPaused = !isPaused;
         renderModal();
@@ -2817,7 +2916,8 @@
         uploadFolderConfirmed = true;
         uploadFolderEditing = false;
         statusMessage = `✅ Đã chọn thư mục năm ${label}: giấy chứng nhận sẽ được lưu vào thư mục này.`;
-        renderModal();
+        if (isScanning) updateOcrStatusOnly();
+        else renderModal();
       };
       document.getElementById("ocr-upload-folder-add")?.addEventListener("click", () => {
         uploadFolderEditing = true;
@@ -2864,13 +2964,23 @@
       });
 
       document.getElementById("btn-ocr-retry-failed")?.addEventListener("click", async () => {
-        isBatchSaving = true;
+        if (isScanning) return;
+        const failed = items.filter(isFailedItem);
+        if (!failed.length) return;
+        failed.forEach((it) => {
+          it.status = "Chờ OCR";
+          it.method = "Chờ OCR";
+          it.error = "";
+          it.match = null;
+          it.agg = null;
+          it.uploading = false;
+          it._processing = false;
+        });
+        processedCount = items.filter((i) => i.status !== "Chờ OCR").length;
+        ocrTableFilter = "all";
+        statusMessage = `Đã đặt lại ${failed.length} giấy lỗi. Bắt đầu quét lại...`;
         renderModal();
-        const failed = items.filter((i) => i.status === "Upload thất bại" && i.selectedMssv);
-        await saveItemsInParallel(failed, 3);
-        isBatchSaving = false;
-        renderModal();
-        if (typeof onBatchDone === "function") onBatchDone();
+        runOcrQueue();
       });
 
       modalContent.querySelectorAll("[data-ocr-stat]").forEach((el) => {
@@ -3042,6 +3152,10 @@
     const closeBtn = document.getElementById("modal-close");
     const onCloseCleanup = () => {
       cancelled = true;
+      for (const wk of workerPool) {
+        try { wk.terminate(); } catch (e) {}
+      }
+      workerPool = [];
       if (worker) {
         try { worker.terminate(); } catch (e) {}
         worker = null;
