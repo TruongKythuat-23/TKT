@@ -1,1 +1,34 @@
+# Python virtual environments & cache
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Android / Gradle build outputs
+android/android-nfc-reader/.gradle/
+android/android-nfc-reader/build/
+android/android-nfc-reader/app/build/
+android/android-nfc-reader/.idea/
+android/android-nfc-reader/local.properties
+*.iml
+*.apk
+*.aab
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
+*.zip
+.env
+.vscode/
+
 # Secrets & dữ liệu cá nhân (KHÔNG commit)
+*.pem
+*.key
+*.jks
+*.keystore
+assets/js/students_data.local.js
+private/

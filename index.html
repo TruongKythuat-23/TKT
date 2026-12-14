@@ -1,0 +1,4123 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <!-- Lớp bảo vệ CSP: chặn script/khung lạ và giới hạn nơi dữ liệu được gửi tới.
+       Nếu đổi SUPABASE_URL sang tên miền khác, hãy thêm tên miền đó vào connect-src. -->
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net blob:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net https://tessdata.projectnaptha.com http://127.0.0.1:5055 http://127.0.0.1:5056 http://localhost:5055 http://localhost:5056; worker-src 'self' blob: https://cdn.jsdelivr.net; font-src 'self' data:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'self' blob:"
+  />
+  <title>Hệ thống Trường Kỹ thuật</title>
+  <link rel="stylesheet" href="assets/css/diem_danh.css" />
+  <!-- Thư viện Supabase JS v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Hỗ trợ đọc file Excel (.xlsx, .xls) khi có kết nối mạng -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- Hỗ trợ OCR tiếng Việt & tiếng Anh (Tesseract.js) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- Hỗ trợ quét mã QR bằng Camera -->
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <!-- Dữ liệu sinh viên mặc định đã được gỡ khỏi gói công khai vì chứa thông tin cá nhân.
+       Nhập danh sách qua Excel ở trang Quản trị (xem docs/SECURITY.md). -->
+  <!-- Cấu hình & Dịch vụ Supabase -->
+  <script src="assets/js/supabase-config.js"></script>
+  <script src="assets/js/supabase-service.js"></script>
+  <script src="assets/js/migration.js"></script>
+  <script src="assets/js/ocr-upload.js"></script>
+  <script src="assets/js/qr-attendance.js"></script>
+  <script src="assets/js/nfc-attendance.js"></script>
+</head>
+<body>
+
+  <!-- ================= ĐĂNG NHẬP ================= -->
+  <section id="page-login" class="login-page">
+    <div id="login-bubbles-bg" class="login-bubbles-bg" aria-hidden="true"></div>
+    <div class="login-window">
+      <div class="excel-titlebar">
+        <div class="excel-titlebar-left">
+          <img src="assets/img/hutech-tkt-logo.jpg" alt="HUTECH Trường Kỹ thuật HUTECH" class="brand-logo-img" />
+          <span class="titlebar-brand-text">TRƯỜNG KỸ THUẬT HUTECH</span>
+        </div>
+      </div>
+
+      <div class="login-body">
+        <h1 class="login-heading">Đăng Nhập Hệ Thống</h1>
+
+        <div class="excel-form-grid">
+          <div class="excel-form-row">
+            <label class="excel-cell-label" for="login-name">Họ và tên</label>
+            <div class="excel-cell-input">
+              <input id="login-name" type="text" placeholder="Nhập họ và tên..." autocomplete="off" />
+            </div>
+          </div>
+          <div class="excel-form-row">
+            <label class="excel-cell-label" for="login-pass">Mật khẩu</label>
+            <div class="excel-cell-input">
+              <input id="login-pass" type="password" placeholder="Nhập MSSV hoặc mật khẩu..." autocomplete="off" />
+              <button id="btn-toggle-pass" class="toggle-pass-btn" type="button" title="Hiện/Ẩn mật khẩu">👁</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="login-error" class="login-error"></div>
+        <div style="text-align:right; margin:-4px 0 10px;">
+          <button id="btn-forgot-pass" type="button" style="border:0; background:none; color:#0284c7; cursor:pointer; font-size:12.5px; text-decoration:underline;">Quên mật khẩu?</button>
+        </div>
+        <div id="forgot-pass-info" class="hidden" style="margin-bottom:12px; padding:10px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:13px; color:#1e3a8a;">
+          Liên hệ hỗ trợ qua ZALO: <strong>0868 305 877</strong>
+        </div>
+        <div id="supabase-setup-notice" class="hidden" style="margin-bottom:12px; text-align:center;">
+          <button id="btn-open-supabase-setup" class="btn-excel btn-excel-secondary" type="button" style="font-size:12.5px; padding:6px 12px;">
+            ⚙️ Nhập SUPABASE_URL &amp; ANON_KEY để kết nối
+          </button>
+        </div>
+
+        <button id="btn-login" class="btn-excel btn-excel-primary btn-full" type="button">
+          ĐĂNG NHẬP
+        </button>
+      </div>
+    </div>
+
+    <footer class="login-footer-bar">
+      <div class="login-footer-left">
+        <div>
+          Xây dựng và phát triển bởi <a href="https://www.facebook.com/DoanHoiVktHUTECH" target="_blank" rel="noopener noreferrer">Đoàn - Hội Trường Kỹ Thuật HUTECH</a>, Trường Đại Học Công Nghệ TPHCM
+        </div>
+      </div>
+      <div class="login-footer-version">v1.1</div>
+    </footer>
+  </section>
+
+  <!-- ================= KHÔNG GIAN LÀM VIỆC ================= -->
+  <section id="page-app" class="app-shell hidden">
+    <!-- Thanh tiêu đề -->
+    <header class="app-topbar">
+      <div class="topbar-brand">
+        <img src="assets/img/hutech-tkt-logo.jpg" alt="HUTECH Trường Kỹ thuật HUTECH" class="brand-logo-img" />
+      </div>
+      <div class="topbar-user">
+        <span id="topbar-role-badge" class="role-badge"></span>
+        <span id="topbar-username" style="font-weight:600;">Xin chào, Phan Văn Thiệt</span>
+        <button id="btn-change-pass" class="btn-logout hidden" type="button" title="Đổi mật khẩu tài khoản">🔑 Đổi mật khẩu</button>
+        <button id="btn-logout" class="btn-logout" type="button">Đăng xuất</button>
+      </div>
+    </header>
+
+    <!-- Thanh TKT -->
+    <div class="formula-bar">
+      <div id="cell-ref" class="cell-ref-box">TKT</div>
+      <a href="tel:0868305877" class="mobile-contact-pill">Liên hệ: 0868 305 877</a>
+    </div>
+
+    <div class="app-body">
+      <!-- MENU GÓC BÊN TRÁI -->
+      <aside class="left-sidebar">
+        <ul id="sidebar-menu" class="sidebar-menu"></ul>
+        <div class="sidebar-footer">
+          <div class="sidebar-contact">
+            <strong>Thông tin liên hệ</strong><br />
+            <a href="tel:0868305877">0868 305 877</a><br />
+            <a href="mailto:bchdoanhoivkthutech@gmail.com">bchdoanhoivkthutech@gmail.com</a>
+          </div>
+          <div>Tài khoản: <strong id="sidebar-user-name">Phan Văn Thiệt</strong></div>
+          <div id="sidebar-user-sub" style="margin-top:2px;"></div>
+        </div>
+      </aside>
+
+      <!-- NỘI DUNG CHÍNH -->
+      <main id="main-workspace" class="main-workspace">
+        <!-- Render động theo tab -->
+      </main>
+    </div>
+  </section>
+
+  <!-- MODAL XEM ẢNH GIẤY CHỨNG NHẬN / XEM TRƯỚC BẢN SAO -->
+  <div id="app-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <span id="modal-title">Chi tiết</span>
+        <button id="modal-close" class="btn-logout" type="button">✕ Đóng</button>
+      </div>
+      <div id="modal-content" class="modal-content"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // === CẤU HÌNH HIỂN THỊ ADMIN (KHÔNG CHỨA MẬT KHẨU) ===
+      const ADMIN_DISPLAY_NAME =
+        (window.DIEMDANH_SUPABASE_CONFIG && window.DIEMDANH_SUPABASE_CONFIG.ADMIN_DISPLAY_NAME) ||
+        "Phan Văn Thiệt";
+
+      // === TRẠNG THÁI ỨNG DỤNG ===
+      let currentUser = null; // { role: 'admin'|'student', name, mssv, lop }
+      let activeTab = "home";
+      let isQrScannerOpen = false;
+      let isNfcScannerOpen = false;
+      let selectedChatMssv = null;
+      let attendanceFilter = "";
+      let attendanceArchiveName = "Điểm danh";
+      let scannerAutoFocus = true;
+      let lastCheckinBanner = null; // { type: 'success'|'error'|'info', html: '' }
+      let archiveDeleteMode = false;
+      let selectedArchiveIds = new Set();
+      let lookupResultMssv = null;
+      let showStudentCerts = false;
+
+      // === TIỆN ÍCH CHUẨN HÓA & THỜI GIAN ===
+      function normalizeText(str) {
+        return String(str || "")
+          .trim()
+          .replace(/\s+/g, " ")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/g, "d")
+          .replace(/Đ/g, "D")
+          .toLowerCase();
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function formatDateTimeNow(dateObj = new Date()) {
+        const dd = String(dateObj.getDate()).padStart(2, "0");
+        const mm = String(dateObj.getMonth() + 1).padStart(2, "0");
+        const yyyy = dateObj.getFullYear();
+        const hh = String(dateObj.getHours()).padStart(2, "0");
+        const min = String(dateObj.getMinutes()).padStart(2, "0");
+        return {
+          date: `${dd}/${mm}/${yyyy}`,
+          time: `${hh}:${min}`,
+          full: `${dd}/${mm}/${yyyy} ${hh}:${min}`,
+          fileTag: `${dd}-${mm}-${yyyy}_${hh}-${min}`
+        };
+      }
+
+      // === TRUY XUẤT DỮ LIỆU TỪ SUPABASE STATE ===
+      function getStudents() {
+        return window.SupabaseService.getState().students || [];
+      }
+
+      function getAttendanceList() {
+        const sess = window.SupabaseService.getState().activeSession;
+        if (sess && sess.use_custom_list && Array.isArray(sess.custom_students) && sess.custom_students.length > 0) {
+          return sess.custom_students;
+        }
+        return getStudents();
+      }
+
+      function hasCustomAttendanceList() {
+        const sess = window.SupabaseService.getState().activeSession;
+        return Boolean(sess && sess.use_custom_list && Array.isArray(sess.custom_students) && sess.custom_students.length > 0);
+      }
+
+      function getAttendance() {
+        return window.SupabaseService.getState().attendance || {};
+      }
+
+      function getArchives() {
+        return window.SupabaseService.getState().archives || [];
+      }
+
+      function getCerts() {
+        return window.SupabaseService.getState().certs || {};
+      }
+
+      function getChats() {
+        return window.SupabaseService.getState().chats || {};
+      }
+
+      // === ĐĂNG NHẬP / ĐĂNG XUẤT ===
+      const pageLogin = document.getElementById("page-login");
+      const pageApp = document.getElementById("page-app");
+      const loginNameInput = document.getElementById("login-name");
+      const loginPassInput = document.getElementById("login-pass");
+      const loginError = document.getElementById("login-error");
+      const btnLogin = document.getElementById("btn-login");
+      const btnTogglePass = document.getElementById("btn-toggle-pass");
+      const btnLogout = document.getElementById("btn-logout");
+
+      const btnChangePass = document.getElementById("btn-change-pass");
+      const realtimeStatusBadge = document.getElementById("realtime-status-badge");
+
+      function updateRealtimeBadge(status) {
+        if (!realtimeStatusBadge) return;
+        if (status === "connected") {
+          realtimeStatusBadge.textContent = "🟢 Realtime";
+          realtimeStatusBadge.title = "Đã kết nối đồng bộ Supabase Realtime";
+        } else if (status === "connecting") {
+          realtimeStatusBadge.textContent = "🟡 Đang kết nối...";
+          realtimeStatusBadge.title = "Đang thiết lập kênh Supabase Realtime";
+        } else if (status === "disconnected") {
+          realtimeStatusBadge.textContent = "🔴 Mất kết nối";
+          realtimeStatusBadge.title = "Mất kết nối mạng hoặc Realtime — sẽ tự đồng bộ lại khi có mạng";
+        } else {
+          realtimeStatusBadge.textContent = "⚪ Offline";
+          const rtEnabled = Boolean(window.DIEMDANH_SUPABASE_CONFIG?.ENABLE_REALTIME);
+          realtimeStatusBadge.title = rtEnabled
+            ? "Chưa kết nối đồng bộ Realtime"
+            : "Realtime đã tắt — dữ liệu tải trực tiếp từ Supabase";
+        }
+      }
+
+      function refreshCurrentViewPreservingFocus() {
+        if (!currentUser) return;
+        const activeEl = document.activeElement;
+        const activeId = activeEl && activeEl.id ? activeEl.id : null;
+        const selStart = activeEl && typeof activeEl.selectionStart === "number" ? activeEl.selectionStart : null;
+        const selEnd = activeEl && typeof activeEl.selectionEnd === "number" ? activeEl.selectionEnd : null;
+        const draftVal = activeId && (activeId === "admin-chat-input" || activeId === "student-chat-input" || activeId === "checkin-mssv-input")
+          ? activeEl.value
+          : null;
+
+        renderSidebarMenu();
+        renderActiveTab();
+
+        if (activeId) {
+          const restored = document.getElementById(activeId);
+          if (restored) {
+            if (draftVal !== null) restored.value = draftVal;
+            restored.focus();
+            if (selStart !== null && selEnd !== null && typeof restored.setSelectionRange === "function") {
+              try {
+                restored.setSelectionRange(selStart, selEnd);
+              } catch (e) {}
+            }
+          }
+        }
+      }
+
+      btnTogglePass.addEventListener("click", () => {
+        loginPassInput.type = loginPassInput.type === "password" ? "text" : "password";
+      });
+
+      function playRelaxingLoginSound() {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          if (ctx.state === "suspended") ctx.resume();
+
+          // Hợp âm thư giãn êm dịu nhẹ nhàng (C5 - E5 - G5 - B5 - D6)
+          const notes = [523.25, 659.25, 783.99, 987.77, 1174.66];
+          const now = ctx.currentTime;
+          notes.forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+
+            const start = now + idx * 0.14;
+            gain.gain.setValueAtTime(0.0001, start);
+            gain.gain.exponentialRampToValueAtTime(0.045, start + 0.25);
+            gain.gain.exponentialRampToValueAtTime(0.0001, start + 2.8);
+
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(start);
+            osc.stop(start + 2.9);
+          });
+          setTimeout(() => {
+            try { ctx.close(); } catch (e) {}
+          }, 4200);
+        } catch (e) {}
+      }
+
+      function initLoginBubbles() {
+        const container = document.getElementById("login-bubbles-bg");
+        if (!container) return;
+
+        function spawnBubble(initial) {
+          const b = document.createElement("div");
+          b.className = "login-bubble";
+          const size = 26 + Math.random() * 54;
+          const left = Math.random() * 94;
+          const duration = 9 + Math.random() * 10;
+          const delay = initial ? -(Math.random() * duration) : 0;
+
+          b.style.width = `${size}px`;
+          b.style.height = `${size}px`;
+          b.style.left = `${left}%`;
+          b.style.animationDuration = `${duration}s`;
+          b.style.animationDelay = `${delay}s`;
+
+          b.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (b.classList.contains("popping")) return;
+            const rect = b.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            b.classList.add("popping");
+
+            // Hiệu ứng tia nước nhỏ khi bong bóng nổ
+            for (let i = 0; i < 6; i++) {
+              const spark = document.createElement("div");
+              spark.className = "bubble-spark";
+              spark.style.left = `${cx}px`;
+              spark.style.top = `${cy}px`;
+              container.appendChild(spark);
+              const angle = (Math.PI * 2 * i) / 6;
+              const dist = 18 + Math.random() * 16;
+              requestAnimationFrame(() => {
+                spark.style.transform = `translate(${Math.cos(angle) * dist}px, ${Math.sin(angle) * dist}px) scale(0.2)`;
+                spark.style.opacity = "0";
+              });
+              setTimeout(() => spark.remove(), 380);
+            }
+
+            setTimeout(() => {
+              b.remove();
+              spawnBubble(false);
+            }, 240);
+          });
+
+          container.appendChild(b);
+        }
+
+        for (let i = 0; i < 16; i++) {
+          spawnBubble(true);
+        }
+      }
+
+      initLoginBubbles();
+
+      async function handleLogin() {
+        const rawName = loginNameInput.value.trim().replace(/\s+/g, " ");
+        const rawPass = loginPassInput.value.trim();
+
+        if (!rawName || !rawPass) {
+          loginError.textContent = "Vui lòng nhập đầy đủ Họ và tên và Mật khẩu!";
+          return;
+        }
+
+        if (!window.isSupabaseConfigured || !window.isSupabaseConfigured()) {
+          loginError.textContent =
+            "Hệ thống chưa được cấu hình Supabase. Vui lòng cập nhật SUPABASE_URL và SUPABASE_ANON_KEY trong file assets/js/supabase-config.js.";
+          return;
+        }
+
+        btnLogin.disabled = true;
+        const prevBtnText = btnLogin.textContent;
+        btnLogin.textContent = "ĐANG XÁC THỰC & TẢI DỮ LIỆU...";
+        loginError.textContent = "";
+
+        try {
+          currentUser = await window.SupabaseService.loginWithForm(rawName, rawPass);
+          playRelaxingLoginSound();
+          await enterApp();
+          // Tài khoản mới (mật khẩu ban đầu = MSSV) được nhắc đổi mật khẩu ngay.
+          if (currentUser && currentUser.mustChangePassword) {
+            btnChangePass.click();
+          }
+        } catch (err) {
+          loginError.textContent = err.message || "Đăng nhập thất bại!";
+        } finally {
+          btnLogin.disabled = false;
+          btnLogin.textContent = prevBtnText;
+        }
+      }
+
+      btnLogin.addEventListener("click", handleLogin);
+      document.getElementById("btn-forgot-pass")?.addEventListener("click", () => {
+        document.getElementById("forgot-pass-info")?.classList.toggle("hidden");
+      });
+      [loginNameInput, loginPassInput].forEach((inp) => {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") handleLogin();
+        });
+        inp.addEventListener("input", () => {
+          loginError.textContent = "";
+        });
+      });
+
+      btnLogout.addEventListener("click", async () => {
+        await window.SupabaseService.logout();
+        currentUser = null;
+        activeTab = "home";
+        lastCheckinBanner = null;
+        lookupResultMssv = null;
+        showStudentCerts = false;
+        pageApp.classList.add("hidden");
+        pageLogin.classList.remove("hidden");
+        btnChangePass.classList.add("hidden");
+        loginPassInput.value = "";
+        loginError.textContent = "";
+      });
+
+      if (btnChangePass) {
+        btnChangePass.addEventListener("click", () => {
+          if (!currentUser) return;
+          openModal(
+            "🔑 Đổi mật khẩu tài khoản",
+            `
+            <p style="font-size:13px; color:var(--text-muted); margin-bottom:12px;">
+              Lưu ý bảo mật: MSSV chỉ là mật khẩu ban đầu. Bạn nên đặt mật khẩu riêng (tối thiểu 8 ký tự, có thể dùng chữ, số và ký hiệu) để bảo vệ hồ sơ và giấy chứng nhận cá nhân.
+            </p>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              <div style="position:relative;">
+                <input id="modal-new-pass" class="excel-input" type="password" placeholder="Nhập mật khẩu mới (>= 8 ký tự)..." style="width:100%; padding-right:38px;" />
+                <button id="modal-toggle-new-pass" type="button" title="Hiện/Ẩn mật khẩu" style="position:absolute; right:6px; top:50%; transform:translateY(-50%); border:0; background:transparent; cursor:pointer; font-size:16px;">👁</button>
+              </div>
+              <div style="position:relative;">
+                <input id="modal-confirm-pass" class="excel-input" type="password" placeholder="Nhập lại mật khẩu mới..." style="width:100%; padding-right:38px;" />
+                <button id="modal-toggle-confirm-pass" type="button" title="Hiện/Ẩn mật khẩu" style="position:absolute; right:6px; top:50%; transform:translateY(-50%); border:0; background:transparent; cursor:pointer; font-size:16px;">👁</button>
+              </div>
+              <div id="modal-pass-msg" style="font-size:13px; font-weight:600; color:var(--danger);"></div>
+              <div class="toolbar-row" style="justify-content:flex-end;">
+                <button id="modal-cancel-pass" class="btn-excel btn-excel-secondary" type="button">Đóng</button>
+                <button id="modal-save-pass" class="btn-excel btn-excel-primary" type="button">Lưu mật khẩu mới</button>
+              </div>
+            </div>
+            `
+          );
+          document.getElementById("modal-cancel-pass").addEventListener("click", () => {
+            appModal.classList.add("hidden");
+          });
+          const bindPassToggle = (inputId, btnId) => {
+            const inputEl = document.getElementById(inputId);
+            const toggleEl = document.getElementById(btnId);
+            if (!inputEl || !toggleEl) return;
+            toggleEl.addEventListener("click", () => {
+              const show = inputEl.type === "password";
+              inputEl.type = show ? "text" : "password";
+              toggleEl.textContent = show ? "🙈" : "👁";
+            });
+          };
+          bindPassToggle("modal-new-pass", "modal-toggle-new-pass");
+          bindPassToggle("modal-confirm-pass", "modal-toggle-confirm-pass");
+          document.getElementById("modal-save-pass").addEventListener("click", async () => {
+            const p1 = document.getElementById("modal-new-pass").value.trim();
+            const p2 = document.getElementById("modal-confirm-pass").value.trim();
+            const msgEl = document.getElementById("modal-pass-msg");
+            if (p1.length < 8) {
+              msgEl.style.color = "var(--danger)";
+              msgEl.textContent = "Mật khẩu mới phải có ít nhất 8 ký tự.";
+              return;
+            }
+            if (p1 !== p2) {
+              msgEl.style.color = "var(--danger)";
+              msgEl.textContent = "Hai lần nhập mật khẩu không khớp.";
+              return;
+            }
+            try {
+              await window.SupabaseService.changePassword(p1);
+              msgEl.style.color = "var(--excel-green-dark)";
+              msgEl.textContent = "✅ Đổi mật khẩu thành công! Lần sau bạn có thể đăng nhập bằng MSSV (hoặc Họ tên trên thiết bị này) và mật khẩu mới.";
+              setTimeout(() => appModal.classList.add("hidden"), 1500);
+            } catch (err) {
+              msgEl.style.color = "var(--danger)";
+              msgEl.textContent = "❌ " + err.message;
+            }
+          });
+        });
+      }
+
+      async function enterApp() {
+        loginError.textContent = "";
+        pageLogin.classList.add("hidden");
+        pageApp.classList.remove("hidden");
+
+        document.getElementById("topbar-username").textContent = currentUser.name;
+        document.getElementById("topbar-role-badge").textContent =
+          currentUser.role === "admin" ? "Quản trị viên" : "Sinh viên";
+        document.getElementById("sidebar-user-name").textContent = currentUser.name;
+        document.getElementById("sidebar-user-sub").textContent =
+          currentUser.role === "admin" ? "Quyền: Toàn hệ thống" : `MSSV: ${currentUser.mssv}`;
+
+        if (btnChangePass) {
+          btnChangePass.classList.remove("hidden");
+        }
+
+        activeTab = "home";
+        showStudentCerts = false;
+        renderSidebarMenu();
+        renderActiveTab();
+
+        window.SupabaseService.setCallbacks({
+          onDataChange: refreshCurrentViewPreservingFocus,
+          onConnectionChange: updateRealtimeBadge
+        });
+
+        try {
+          await window.SupabaseService.syncAllData();
+          refreshCurrentViewPreservingFocus();
+          window.SupabaseService.subscribeRealtime({
+            onDataChange: refreshCurrentViewPreservingFocus,
+            onConnectionChange: updateRealtimeBadge
+          });
+        } catch (err) {
+          console.error("Sync error:", err);
+        }
+      }
+
+      // === MENU BÊN TRÁI ===
+      function getMenuItems() {
+        if (currentUser.role === "admin") {
+          const chats = getChats();
+          const unreadThreads = Object.values(chats).filter(
+            (msgs) => msgs.length > 0 && msgs[msgs.length - 1].sender === "student"
+          ).length;
+          return [
+            { id: "home", icon: "🏠", label: "Trang chủ" },
+            { id: "attendance", icon: "✅", label: "Điểm danh" },
+            { id: "archive", icon: "💾", label: "Lưu trữ" },
+            { id: "lookup", icon: "🔍", label: "Tra cứu" },
+            { id: "accounts", icon: "👥", label: "Tạo tài khoản lưu trữ" },
+            { id: "support", icon: "💬", label: "Hỗ trợ", badge: unreadThreads }
+          ];
+        }
+        // Tài khoản sinh viên: chỉ có Trang chủ, Tra cứu, Hỗ trợ
+        return [
+          { id: "home", icon: "🏠", label: "Trang chủ" },
+          { id: "lookup", icon: "🔍", label: "Tra cứu" },
+          { id: "support", icon: "💬", label: "Hỗ trợ" }
+        ];
+      }
+
+      function renderSidebarMenu() {
+        const menuEl = document.getElementById("sidebar-menu");
+        const items = getMenuItems();
+        menuEl.innerHTML = items
+          .map(
+            (item) => `
+            <li>
+              <button type="button" class="menu-item-btn ${activeTab === item.id ? "active" : ""}" data-tab="${item.id}">
+                <span class="menu-item-left">
+                  <span>${item.icon}</span>
+                  <span>${escapeHtml(item.label)}</span>
+                </span>
+                ${item.badge ? `<span class="menu-badge">${item.badge}</span>` : ""}
+              </button>
+            </li>
+          `
+          )
+          .join("");
+
+        menuEl.querySelectorAll(".menu-item-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            switchTab(btn.dataset.tab);
+          });
+        });
+      }
+
+      function switchTab(tabId) {
+        if (isQrScannerOpen) {
+          isQrScannerOpen = false;
+          window.QrAttendance?.stop();
+        }
+        if (isNfcScannerOpen) {
+          isNfcScannerOpen = false;
+          window.NfcAttendance?.stop();
+        }
+        // Hủy các vòng tải ảnh nền của trang Tra cứu để không làm nặng khi chuyển menu.
+        certCleanupRenderToken += 1;
+        activeTab = tabId;
+        showStudentCerts = false;
+        renderSidebarMenu();
+        renderActiveTab();
+        if (
+          !window.DIEMDANH_SUPABASE_CONFIG?.ENABLE_REALTIME &&
+          currentUser?.role === "student" &&
+          (tabId === "lookup" || tabId === "support")
+        ) {
+          window.SupabaseService.syncAllData().catch((err) => {
+            console.warn("Student tab sync warning:", err);
+          });
+        }
+      }
+
+      function updateFormulaBar() {
+        const refEl = document.getElementById("cell-ref");
+        if (refEl) refEl.textContent = "TKT";
+      }
+
+      function renderActiveTab() {
+        const ws = document.getElementById("main-workspace");
+        if (currentUser.role === "student") {
+          if (activeTab === "home") renderStudentHome(ws);
+          else if (activeTab === "lookup") renderStudentLookup(ws);
+          else if (activeTab === "support") renderStudentSupport(ws);
+          return;
+        }
+
+        if (activeTab === "home") renderAdminHome(ws);
+        else if (activeTab === "attendance") renderAdminAttendance(ws);
+        else if (activeTab === "archive") renderAdminArchive(ws);
+        else if (activeTab === "lookup") renderAdminLookup(ws);
+        else if (activeTab === "accounts") renderAdminAccounts(ws);
+        else if (activeTab === "support") renderAdminSupport(ws);
+      }
+
+      // === 1. TRANG CHỦ (ADMIN) ===
+      function renderAdminHome(ws) {
+        updateFormulaBar("A1", `=TRANG_CHU("Xin chào, ${currentUser.name}")`);
+        const students = getStudents();
+        const attendance = getAttendance();
+        const archives = getArchives();
+        const certs = getCerts();
+        const checkedCount = Object.keys(attendance).length;
+        const totalCertImgs = Object.values(certs).reduce((sum, arr) => sum + arr.length, 0);
+
+        ws.innerHTML = `
+          <div class="panel-header">
+            <h2 class="panel-title">🏠 Trang Chủ Quản Trị — Xin chào, ${escapeHtml(currentUser.name)}</h2>
+          </div>
+
+          <div class="stats-row">
+            <div class="stat-cell">
+              <div class="stat-cell-label">Tổng tài khoản sinh viên</div>
+              <div class="stat-cell-value">${students.length}</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-cell-label">Đã điểm danh hiện tại</div>
+              <div class="stat-cell-value">${checkedCount}</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-cell-label">Bản sao lưu trữ</div>
+              <div class="stat-cell-value">${archives.length}</div>
+            </div>
+            <div class="stat-cell">
+              <div class="stat-cell-label">Ảnh giấy chứng nhận</div>
+              <div class="stat-cell-value">${totalCertImgs}</div>
+            </div>
+          </div>
+
+          <div class="excel-card">
+            <h3 style="font-size:16px; color:var(--excel-green-dark); margin-bottom:6px;">
+              Chọn nhanh chức năng trong hệ thống
+            </h3>
+            <div class="home-grid">
+              <button type="button" class="home-tile" data-goto="attendance">
+                <span class="home-tile-icon">✅</span>
+                <span class="home-tile-title">Điểm danh</span>
+              </button>
+              <button type="button" class="home-tile" data-goto="archive">
+                <span class="home-tile-icon">💾</span>
+                <span class="home-tile-title">Lưu trữ</span>
+              </button>
+              <button type="button" class="home-tile" data-goto="lookup">
+                <span class="home-tile-icon">🔍</span>
+                <span class="home-tile-title">Tra cứu</span>
+              </button>
+              <button type="button" class="home-tile" data-goto="accounts">
+                <span class="home-tile-icon">👥</span>
+                <span class="home-tile-title">Tạo tài khoản lưu trữ</span>
+              </button>
+              <button type="button" class="home-tile" data-goto="support">
+                <span class="home-tile-icon">💬</span>
+                <span class="home-tile-title">Hỗ trợ</span>
+              </button>
+            </div>
+          </div>
+        `;
+
+        ws.querySelectorAll(".home-tile").forEach((tile) => {
+          tile.addEventListener("click", () => switchTab(tile.dataset.goto));
+        });
+      }
+
+      // === 2. ĐIỂM DANH (ADMIN) ===
+      function renderAdminAttendance(ws) {
+        if (isQrScannerOpen || isNfcScannerOpen) return;
+        updateFormulaBar("B2", `=DIEM_DANH(UPLOAD_DANH_SACH, QUET_SUNG_MSSV, RESET_LUU_BAN_SAO)`);
+        const students = getAttendanceList();
+        const isCustomList = hasCustomAttendanceList();
+        const attendance = getAttendance();
+        const q = normalizeText(attendanceFilter);
+
+        const filtered = students.filter((s) => {
+          if (!q) return true;
+          return (
+            normalizeText(s.name).includes(q) ||
+            normalizeText(s.mssv).includes(q) ||
+            normalizeText(s.lop).includes(q)
+          );
+        });
+
+        const checkedCount = Object.keys(attendance).length;
+
+        ws.innerHTML = `
+          <div class="panel-header">
+            <h2 class="panel-title">✅ Điểm Danh Sinh Viên (${checkedCount}/${students.length})</h2>
+            <div class="toolbar-row" style="width:100%;">
+              <label class="btn-excel btn-excel-primary" for="upload-attendance-file" style="cursor:pointer;">
+                📤 Upload danh sách điểm danh mới
+              </label>
+              <input id="upload-attendance-file" type="file" accept=".xlsx,.xls,.csv,.txt" class="hidden" />
+              <div style="margin-left:auto; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <input id="archive-filename-input" class="excel-input" style="min-width:190px;" type="text" value="${escapeHtml(attendanceArchiveName)}" placeholder="Đặt tên file lưu bản sao..." title="Tên file sẽ xuất khi Reset & Lưu bản sao" />
+                <button id="btn-reset-attendance" class="btn-excel btn-excel-warning" type="button">
+                  🔄 Reset &amp; Lưu bản sao
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="excel-card">
+            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px;">
+              <div style="font-weight:700; font-size:14px; color:var(--excel-green-dark);">
+                Check-in thủ công / Quét súng mã vạch MSSV
+              </div>
+              <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--text-muted); cursor:pointer;">
+                <input id="chk-scanner-autofocus" type="checkbox" ${scannerAutoFocus ? "checked" : ""} />
+                Tự động giữ con trỏ để quét súng MSSV liên tục
+              </label>
+            </div>
+            <div class="toolbar-row">
+              <input id="checkin-mssv-input" class="excel-input" style="min-width:280px;" type="text" placeholder="Quét súng hoặc nhập MSSV rồi nhấn Enter..." autocomplete="off" />
+              <button id="btn-checkin" class="btn-excel btn-excel-primary" type="button">Check in</button>
+              <button id="btn-qr-checkin" class="btn-excel btn-excel-secondary" type="button" style="border-color:var(--excel-green); color:var(--excel-green-dark); font-weight:700;">📷 Quét QR</button>
+              <button id="btn-nfc-checkin" class="btn-excel btn-excel-secondary" type="button" style="border-color:#2563eb; color:#1d4ed8; font-weight:700;">📶 Quét NFC</button>
+              <input id="attendance-search-input" class="excel-input" style="margin-left:auto; min-width:220px;" type="text" value="${escapeHtml(attendanceFilter)}" placeholder="Lọc nhanh tên / MSSV / lớp..." />
+            </div>
+            <div id="checkin-feedback">
+              ${
+                lastCheckinBanner
+                  ? `<div class="checkin-result-banner banner-${lastCheckinBanner.type}">${lastCheckinBanner.html}</div>`
+                  : ""
+              }
+            </div>
+          </div>
+
+          <div class="excel-table-wrap">
+            <table class="excel-table">
+              <thead>
+                <tr class="col-letters">
+                  <th></th>
+                  <th>A</th>
+                  <th>B</th>
+                  <th>C</th>
+                  <th>D</th>
+                  <th>E</th>
+                  <th>F</th>
+                </tr>
+                <tr class="col-headers">
+                  <th>#</th>
+                  <th>MSSV</th>
+                  <th>Họ và tên</th>
+                  <th>Lớp</th>
+                  <th>Trạng thái</th>
+                  <th>Xác nhận ngày</th>
+                  <th>Giờ phút</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  filtered.slice(0, 300).map((s, idx) => {
+                    const rec = attendance[s.mssv];
+                    return `
+                      <tr>
+                        <td class="row-num-cell">${idx + 1}</td>
+                        <td><strong>${escapeHtml(s.mssv)}</strong></td>
+                        <td>${escapeHtml(s.name)}</td>
+                        <td>${escapeHtml(s.lop || "-")}</td>
+                        <td>
+                          ${
+                            rec
+                              ? `<span class="status-pill status-ok">Đã điểm danh</span>`
+                              : `<span class="status-pill status-pending">Chưa điểm danh</span>`
+                          }
+                        </td>
+                        <td>${rec ? escapeHtml(rec.date) : "-"}</td>
+                        <td>${rec ? escapeHtml(rec.time) : "-"}</td>
+                      </tr>
+                    `;
+                  }).join("")
+                }
+                ${
+                  filtered.length === 0
+                    ? `<tr><td colspan="7" style="text-align:center; padding:20px; color:var(--text-muted);">Không có dữ liệu phù hợp.</td></tr>`
+                    : ""
+                }
+              </tbody>
+            </table>
+          </div>
+          ${
+            filtered.length > 300
+              ? `<p style="margin-top:8px; font-size:12px; color:var(--text-muted);">Đang hiển thị 300/${filtered.length} dòng đầu. Hãy dùng ô lọc để tìm nhanh.</p>`
+              : ""
+          }
+        `;
+
+        const mssvInput = document.getElementById("checkin-mssv-input");
+        const btnCheckin = document.getElementById("btn-checkin");
+        const searchInput = document.getElementById("attendance-search-input");
+        const btnReset = document.getElementById("btn-reset-attendance");
+        const uploadAttFile = document.getElementById("upload-attendance-file");
+        const chkScanner = document.getElementById("chk-scanner-autofocus");
+
+        chkScanner.addEventListener("change", (e) => {
+          scannerAutoFocus = e.target.checked;
+          if (scannerAutoFocus) mssvInput.focus();
+        });
+
+        if (uploadAttFile) {
+          uploadAttFile.addEventListener("change", async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            try {
+              const parsed = await parseStudentListFile(file);
+              if (parsed.length === 0) {
+                lastCheckinBanner = {
+                  type: "error",
+                  html: `<span>❌ Không đọc được cột <strong>Họ và tên</strong> / <strong>MSSV</strong> trong file đã chọn.</span>`
+                };
+                renderAdminAttendance(ws);
+                return;
+              }
+              // Loại bỏ MSSV trùng trong cùng file
+              const uniqMap = new Map();
+              parsed.forEach((item) => uniqMap.set(item.mssv, item));
+              const newList = Array.from(uniqMap.values());
+
+              await window.SupabaseService.setCustomAttendanceList(newList);
+              attendanceFilter = "";
+              attendanceArchiveName = "Điểm danh";
+              lastCheckinBanner = {
+                type: "success",
+                html: `<span>📤 Đã tạo danh sách điểm danh mới từ <strong>${escapeHtml(file.name)}</strong> (${newList.length} sinh viên) và đồng bộ Supabase!</span>`
+              };
+              renderAdminAttendance(ws);
+              if (scannerAutoFocus) document.getElementById("checkin-mssv-input")?.focus();
+            } catch (err) {
+              lastCheckinBanner = {
+                type: "error",
+                html: `<span>❌ Lỗi cập nhật danh sách: ${escapeHtml(err.message)}</span>`
+              };
+              renderAdminAttendance(ws);
+            }
+          });
+        }
+
+        async function doCheckin() {
+          const code = mssvInput.value.trim();
+          if (!code) {
+            lastCheckinBanner = {
+              type: "error",
+              html: `<span>⚠️ Vui lòng nhập hoặc quét MSSV trước khi Check in!</span>`
+            };
+            renderAdminAttendance(ws);
+            if (scannerAutoFocus) document.getElementById("checkin-mssv-input")?.focus();
+            return;
+          }
+
+          const stu = students.find((s) => s.mssv.trim() === code);
+          if (!stu) {
+            lastCheckinBanner = {
+              type: "error",
+              html: `<span>❌ Không tìm thấy sinh viên có MSSV: <strong>${escapeHtml(code)}</strong></span>`
+            };
+            renderAdminAttendance(ws);
+            if (scannerAutoFocus) document.getElementById("checkin-mssv-input")?.focus();
+            return;
+          }
+
+          try {
+            const now = formatDateTimeNow();
+            await window.SupabaseService.checkinStudent(stu, now);
+            lastCheckinBanner = {
+              type: "success",
+              html: `<span>✅ Check-in thành công: <strong>${escapeHtml(stu.name)}</strong> (${escapeHtml(stu.mssv)}) — Xác nhận lúc: <strong>${now.date} ${now.time}</strong></span>`
+            };
+          } catch (err) {
+            lastCheckinBanner = {
+              type: "error",
+              html: `<span>❌ Lỗi điểm danh: ${escapeHtml(err.message)}</span>`
+            };
+          }
+          renderAdminAttendance(ws);
+          if (scannerAutoFocus) document.getElementById("checkin-mssv-input")?.focus();
+        }
+
+        btnCheckin.addEventListener("click", doCheckin);
+        document.getElementById("btn-qr-checkin")?.addEventListener("click", () => {
+          if (!window.QrAttendance) return;
+          isQrScannerOpen = true;
+          window.QrAttendance.startQrScannerView({
+            ws,
+            getStudents: getAttendanceList,
+            getAttendance,
+            formatDateTimeNow,
+            onExit: () => {
+              isQrScannerOpen = false;
+              renderAdminAttendance(ws);
+            }
+          });
+        });
+        document.getElementById("btn-nfc-checkin")?.addEventListener("click", () => {
+          if (!window.NfcAttendance) return;
+          isNfcScannerOpen = true;
+          window.NfcAttendance.startNfcScannerView({
+            ws,
+            getAttendanceList,
+            getAllStudents: getStudents,
+            getAttendance,
+            formatDateTimeNow,
+            onExit: () => {
+              isNfcScannerOpen = false;
+              renderAdminAttendance(ws);
+            }
+          });
+        });
+        mssvInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            doCheckin();
+          }
+        });
+
+        searchInput.addEventListener("input", (e) => {
+          attendanceFilter = e.target.value;
+          renderAdminAttendance(ws);
+          const inp = document.getElementById("attendance-search-input");
+          inp.focus();
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+        });
+
+        const archiveNameInput = document.getElementById("archive-filename-input");
+        if (archiveNameInput) {
+          archiveNameInput.addEventListener("input", (e) => {
+            attendanceArchiveName = e.target.value;
+          });
+        }
+
+        btnReset.addEventListener("click", () => {
+          const now = formatDateTimeNow();
+          const rawCustomName = (attendanceArchiveName || "").trim() || "Điểm danh";
+          const cleanBaseName = rawCustomName.replace(/[\\/:*?"<>|]/g, "_").replace(/\.(csv|xlsx|xls)$/i, "");
+          const finalFileName = `${cleanBaseName}.xlsx`;
+
+          openModal(
+            "🔄 Xác nhận Reset & Lưu bản sao",
+            `
+              <div style="text-align:center; padding:8px 4px;">
+                <p style="font-size:14.5px; margin-bottom:10px;">
+                  Bạn có chắc chắn muốn <strong>Reset &amp; Lưu bản sao</strong> phiên điểm danh hiện tại?
+                </p>
+                <p style="font-size:13px; color:var(--text-muted); margin-bottom:18px;">
+                  Tên bản sao: <strong>${escapeHtml(finalFileName)}</strong> • Đã điểm danh: <strong>${checkedCount}/${students.length}</strong> sinh viên.
+                </p>
+                <div style="display:flex; justify-content:center; gap:12px;">
+                  <button id="modal-confirm-reset" type="button" class="btn-excel btn-excel-primary">Xác nhận</button>
+                  <button id="modal-cancel-reset" type="button" class="btn-excel btn-excel-secondary">Không</button>
+                </div>
+              </div>
+            `
+          );
+
+          document.getElementById("modal-cancel-reset").addEventListener("click", () => {
+            appModal.classList.add("hidden");
+          });
+
+          document.getElementById("modal-confirm-reset").addEventListener("click", async () => {
+            const confirmBtn = document.getElementById("modal-confirm-reset");
+            confirmBtn.disabled = true;
+            confirmBtn.textContent = "Đang xử lý...";
+            try {
+              await window.SupabaseService.resetAndSaveArchive(finalFileName, now);
+              appModal.classList.add("hidden");
+              lastCheckinBanner = {
+                type: "info",
+                html: `<span>💾 Đã lưu bản sao <strong>${escapeHtml(finalFileName)}</strong> (${now.full}) vào mục Lưu trữ và tải lại danh sách điểm danh mới!</span>`
+              };
+            } catch (err) {
+              appModal.classList.add("hidden");
+              lastCheckinBanner = {
+                type: "error",
+                html: `<span>❌ Lỗi lưu bản sao: ${escapeHtml(err.message)}</span>`
+              };
+            }
+            renderAdminAttendance(ws);
+            if (scannerAutoFocus) document.getElementById("checkin-mssv-input")?.focus();
+          });
+        });
+      }
+
+      // === 3. LƯU TRỮ (ADMIN) ===
+      function buildArchiveRows(archive) {
+        const header = ["STT", "MSSV", "Họ và tên", "Lớp", "Xác nhận ngày", "Giờ phút"];
+        const rows = (archive.records || []).map((r, i) => [
+          i + 1,
+          r.mssv || "",
+          r.name || "",
+          r.lop || "",
+          r.date || "",
+          r.time || ""
+        ]);
+        return [header, ...rows];
+      }
+
+      function downloadArchiveFile(archive) {
+        const rows = buildArchiveRows(archive);
+        const baseName = String(archive.fileName || "Diem_danh").replace(/\.(csv|xls|xlsx)$/i, "");
+
+        if (typeof XLSX !== "undefined") {
+          const wb = XLSX.utils.book_new();
+          const sheet = XLSX.utils.aoa_to_sheet(rows);
+          sheet["!cols"] = [{ wch: 6 }, { wch: 16 }, { wch: 30 }, { wch: 16 }, { wch: 14 }, { wch: 12 }];
+          XLSX.utils.book_append_sheet(wb, sheet, "Diem danh");
+          XLSX.writeFile(wb, `${baseName}.xlsx`);
+          return;
+        }
+
+        // Dự phòng khi không tải được thư viện Excel: xuất CSV.
+        const csv = rows
+          .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+          .join("\r\n");
+        const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${baseName}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+
+      function renderAdminArchive(ws) {
+        updateFormulaBar("C3", `=LUU_TRU("Danh sách bản sao & link tải về")`);
+        const archives = getArchives();
+
+        ws.innerHTML = `
+          <div class="panel-header">
+            <div class="toolbar-row">
+              <button id="btn-toggle-arc-delete" class="btn-excel ${archiveDeleteMode ? "btn-excel-danger" : "btn-excel-secondary"}" type="button" title="Chọn file bản sao để xóa">
+                🗑️ ${archiveDeleteMode ? "Đang chọn xóa" : "Xóa"}
+              </button>
+              <h2 class="panel-title">💾 Lưu Trữ Bản Sao Điểm Danh</h2>
+            </div>
+            ${
+              archiveDeleteMode
+                ? `
+              <div class="toolbar-row">
+                <button id="btn-confirm-arc-delete" class="btn-excel btn-excel-danger" type="button" ${selectedArchiveIds.size === 0 ? "disabled" : ""}>
+                  ✔ Xác nhận xóa (${selectedArchiveIds.size})
+                </button>
+                <button id="btn-cancel-arc-delete" class="btn-excel btn-excel-secondary" type="button">
+                  Hủy
+                </button>
+              </div>
+            `
+                : ""
+            }
+          </div>
+
+          <div class="excel-table-wrap">
+            <table class="excel-table">
+              <thead>
+                <tr class="col-letters">
+                  ${archiveDeleteMode ? "<th>Chọn</th>" : ""}
+                  <th></th>
+                  <th>A</th>
+                  <th>B</th>
+                  <th>C</th>
+                  <th>D</th>
+                </tr>
+                <tr class="col-headers">
+                  ${archiveDeleteMode ? `<th style="width:44px; text-align:center;">☑</th>` : ""}
+                  <th>#</th>
+                  <th>Tên bản sao</th>
+                  <th>Ngày tháng năm &amp; Giờ phút</th>
+                  <th>Số lượng đã điểm danh</th>
+                  <th>Tải về</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  archives.length === 0
+                    ? `<tr><td colspan="${archiveDeleteMode ? 6 : 5}" style="text-align:center; padding:24px; color:var(--text-muted);">Chưa có bản sao nào. Khi bạn nhấn <strong>Reset &amp; Lưu bản sao</strong> ở mục Điểm danh, bản sao sẽ xuất hiện tại đây.</td></tr>`
+                    : archives
+                        .map((arc, idx) => {
+                          const isChecked = selectedArchiveIds.has(arc.id);
+                          return `
+                            <tr>
+                              ${
+                                archiveDeleteMode
+                                  ? `<td style="text-align:center;"><input type="checkbox" class="arc-select-cb" data-id="${arc.id}" ${isChecked ? "checked" : ""} /></td>`
+                                  : ""
+                              }
+                              <td class="row-num-cell">${idx + 1}</td>
+                              <td><strong>${escapeHtml(arc.fileName)}</strong></td>
+                              <td>${escapeHtml(arc.createdFull)}</td>
+                              <td><span class="status-pill status-ok">${arc.totalCheckedIn} sinh viên</span></td>
+                              <td>
+                                <div class="toolbar-row">
+                                  <button type="button" class="btn-excel btn-excel-primary btn-download-arc" data-id="${arc.id}" style="padding:5px 10px; font-size:12px;">
+                                    ⬇ Tải về
+                                  </button>
+                                  <button type="button" class="btn-excel btn-excel-secondary btn-view-arc" data-id="${arc.id}" style="padding:5px 10px; font-size:12px;">
+                                    👁 Xem
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          `;
+                        })
+                        .join("")
+                }
+              </tbody>
+            </table>
+          </div>
+        `;
+
+        document.getElementById("btn-toggle-arc-delete").addEventListener("click", () => {
+          archiveDeleteMode = !archiveDeleteMode;
+          if (!archiveDeleteMode) selectedArchiveIds.clear();
+          renderAdminArchive(ws);
+        });
+
+        const btnCancelDelete = document.getElementById("btn-cancel-arc-delete");
+        if (btnCancelDelete) {
+          btnCancelDelete.addEventListener("click", () => {
+            archiveDeleteMode = false;
+            selectedArchiveIds.clear();
+            renderAdminArchive(ws);
+          });
+        }
+
+        const btnConfirmDelete = document.getElementById("btn-confirm-arc-delete");
+        if (btnConfirmDelete) {
+          btnConfirmDelete.addEventListener("click", async () => {
+            if (selectedArchiveIds.size === 0) return;
+            try {
+              await window.SupabaseService.deleteArchivesByIds(selectedArchiveIds);
+              archiveDeleteMode = false;
+              selectedArchiveIds.clear();
+              renderAdminArchive(ws);
+            } catch (err) {
+              alert("Lỗi xóa bản sao: " + err.message);
+            }
+          });
+        }
+
+        ws.querySelectorAll(".arc-select-cb").forEach((cb) => {
+          cb.addEventListener("change", (e) => {
+            const id = e.target.dataset.id;
+            if (e.target.checked) selectedArchiveIds.add(id);
+            else selectedArchiveIds.delete(id);
+            const confirmBtn = document.getElementById("btn-confirm-arc-delete");
+            if (confirmBtn) {
+              confirmBtn.textContent = `✔ Xác nhận xóa (${selectedArchiveIds.size})`;
+              confirmBtn.disabled = selectedArchiveIds.size === 0;
+            }
+          });
+        });
+
+        ws.querySelectorAll(".btn-download-arc").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const arc = archives.find((a) => a.id === btn.dataset.id);
+            if (!arc) return;
+            downloadArchiveFile(arc);
+          });
+        });
+
+        ws.querySelectorAll(".btn-view-arc").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const arc = archives.find((a) => a.id === btn.dataset.id);
+            if (!arc) return;
+            openModal(
+              `Bản sao: ${arc.fileName} (${arc.createdFull})`,
+              `
+              <div class="excel-table-wrap">
+                <table class="excel-table">
+                  <thead>
+                    <tr class="col-headers">
+                      <th>STT</th>
+                      <th>MSSV</th>
+                      <th>Họ và tên</th>
+                      <th>Lớp</th>
+                      <th>Xác nhận ngày</th>
+                      <th>Giờ phút</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${
+                      arc.records.length === 0
+                        ? `<tr><td colspan="6" style="text-align:center; padding:16px;">Bản sao trống.</td></tr>`
+                        : arc.records
+                            .map(
+                              (r, i) => `
+                            <tr>
+                              <td class="row-num-cell">${i + 1}</td>
+                              <td>${escapeHtml(r.mssv)}</td>
+                              <td>${escapeHtml(r.name)}</td>
+                              <td>${escapeHtml(r.lop || "-")}</td>
+                              <td>${escapeHtml(r.date)}</td>
+                              <td>${escapeHtml(r.time)}</td>
+                            </tr>
+                          `
+                            )
+                            .join("")
+                    }
+                  </tbody>
+                </table>
+              </div>
+              `
+            );
+          });
+        });
+      }
+
+      // === 4. TRA CỨU & UPLOAD GIẤY CHỨNG NHẬN (ADMIN) ===
+      let lookupStatusBanner = null;
+      let lookupFilter = "";
+      let lookupDeleteMode = false;
+      let selectedLookupMssvs = new Set();
+      let studentCertFolderFilter = "all";
+
+      // --- Công cụ xóa hình ảnh giấy chứng nhận (trong trang Tra cứu) ---
+      const CERT_CLEANUP_PAGE_SIZE = 24;
+      const CERT_SIMILARITY_THRESHOLD = 10;
+      const CERT_ANALYZE_CONCURRENCY = 10;
+      const CERT_IMG_PLACEHOLDER =
+        "data:image/svg+xml;charset=utf-8," +
+        encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="140"><rect width="100%" height="100%" fill="#f1f5f9"/><text x="50%" y="50%" text-anchor="middle" dominant-baseline="middle" font-size="13" fill="#94a3b8">Đang tải...</text></svg>'
+        );
+      let certCleanupOpen = false;
+      let certCleanupFilter = "";
+      let certCleanupPage = 1;
+      const certCleanupSelected = new Set();
+      let certCleanupStatus = null;
+      let certCleanupBusy = false;
+      let certCleanupProgressText = "";
+      const certAnalysisCache = new Map(); // cert id -> { thumb, hash, error }
+      let certCleanupRenderToken = 0;
+      let certCleanupById = new Map();
+      let certRefPendingId = null;
+      let certRefHash = null;
+      let certRefThumb = "";
+      let certCleanupFolder = "all";
+      let certZipBusy = false;
+      let certZipCancel = false;
+      let certSimilarityRunning = false;
+      let certSimilarityCancel = false;
+
+      function formatBytes(n) {
+        n = Number(n) || 0;
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+        return `${(n / 1024 / 1024).toFixed(2)} MB`;
+      }
+
+      // Thư mục/năm của giấy chứng nhận: ưu tiên nhãn đã lưu khi upload,
+      // sau đó lấy từ ngày upload; ảnh cũ (trước 2026) xếp vào 2026.
+      function normalizeFolderKey(value) {
+        return String(value || "")
+          .normalize("NFC")
+          .replace(/\s+/g, "")
+          .toLocaleLowerCase("vi");
+      }
+
+      function getCertFolder(cert) {
+        const text = String(cert?.uploadedAt || "");
+        const marker = text.match(/\[\[folder:([^\]]+)\]\]/);
+        if (marker) {
+          try {
+            const label = decodeURIComponent(marker[1]).trim();
+            if (label) return label;
+          } catch (_) {}
+        }
+        const m = text.match(/(19|20)\d{2}/);
+        const y = m ? Number(m[0]) : 0;
+        return String(y >= 2026 && y <= 2100 ? y : 2026);
+      }
+
+      function certFolderDisplay(label) {
+        return /^\d{4}$/.test(String(label)) ? `Năm ${label}` : String(label);
+      }
+
+      function formatUploadTimestampWithFolder(dateText, folderLabel) {
+        const label = String(folderLabel || "").trim();
+        return label ? `${dateText} [[folder:${encodeURIComponent(label)}]]` : dateText;
+      }
+
+      function resolveFolderLabel(raw) {
+        const clean = String(raw || "").normalize("NFC").replace(/\s+/g, " ").trim();
+        const key = normalizeFolderKey(clean);
+        if (!key) return "2026";
+        const existing = getCertFolderGroups(flattenCertificateList()).find((g) => g.key === key);
+        return existing ? existing.label : clean;
+      }
+
+      // Gộp các nhãn trùng nhau (không tính dấu cách, không phân biệt hoa/thường).
+      function getCertFolderGroups(list) {
+        const map = new Map();
+        list.forEach((c) => {
+          const label = getCertFolder(c);
+          const key = normalizeFolderKey(label) || label;
+          if (!map.has(key)) map.set(key, { key, label, certs: [] });
+          map.get(key).certs.push(c);
+        });
+        const groups = Array.from(map.values());
+        if (!groups.some((g) => g.key === normalizeFolderKey("2026"))) {
+          groups.push({ key: normalizeFolderKey("2026"), label: "2026", certs: [] });
+        }
+        return groups.sort((a, b) =>
+          String(a.label).localeCompare(String(b.label), "vi", { numeric: true })
+        );
+      }
+
+      function sanitizeZipSegment(value, fallback = "khong_ten") {
+        const s = String(value || "")
+          .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 80);
+        return s || fallback;
+      }
+
+      function certFileExtension(mime, name) {
+        const fromName = String(name || "").match(/\.([a-z0-9]{2,5})$/i);
+        if (fromName) return `.${fromName[1].toLowerCase()}`;
+        const map = {
+          "image/jpeg": ".jpg",
+          "image/jpg": ".jpg",
+          "image/png": ".png",
+          "image/webp": ".webp",
+          "image/gif": ".gif"
+        };
+        return map[String(mime || "").toLowerCase()] || ".jpg";
+      }
+
+      const ZIP_CRC_TABLE = (() => {
+        const table = new Uint32Array(256);
+        for (let n = 0; n < 256; n++) {
+          let c = n;
+          for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+          table[n] = c >>> 0;
+        }
+        return table;
+      })();
+
+      function zipCrc32(bytes) {
+        let c = 0xffffffff;
+        for (let i = 0; i < bytes.length; i++) {
+          c = ZIP_CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+        }
+        return (c ^ 0xffffffff) >>> 0;
+      }
+
+      function zipDosDateTime(d) {
+        const year = Math.max(1980, d.getFullYear());
+        return {
+          date: ((year - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),
+          time: (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2)
+        };
+      }
+
+      // Tạo file ZIP (không nén) bằng JavaScript thuần, tên file/thư mục hỗ trợ tiếng Việt UTF-8.
+      function buildZipBlob(entries) {
+        const encoder = new TextEncoder();
+        const localParts = [];
+        const centralParts = [];
+        let offset = 0;
+        for (const entry of entries) {
+          const nameBytes = encoder.encode(entry.path);
+          const data = entry.data;
+          const crc = zipCrc32(data);
+          const stamp = zipDosDateTime(entry.date || new Date());
+
+          const local = new Uint8Array(30);
+          const lv = new DataView(local.buffer);
+          lv.setUint32(0, 0x04034b50, true);
+          lv.setUint16(4, 20, true);
+          lv.setUint16(6, 0x0800, true); // bit 11: tên file UTF-8
+          lv.setUint16(8, 0, true); // lưu trực tiếp, không nén
+          lv.setUint16(10, stamp.time, true);
+          lv.setUint16(12, stamp.date, true);
+          lv.setUint32(14, crc, true);
+          lv.setUint32(18, data.length, true);
+          lv.setUint32(22, data.length, true);
+          lv.setUint16(26, nameBytes.length, true);
+          lv.setUint16(28, 0, true);
+          localParts.push(local, nameBytes, data);
+
+          const central = new Uint8Array(46);
+          const cv = new DataView(central.buffer);
+          cv.setUint32(0, 0x02014b50, true);
+          cv.setUint16(4, 20, true);
+          cv.setUint16(6, 20, true);
+          cv.setUint16(8, 0x0800, true);
+          cv.setUint16(10, 0, true);
+          cv.setUint16(12, stamp.time, true);
+          cv.setUint16(14, stamp.date, true);
+          cv.setUint32(16, crc, true);
+          cv.setUint32(20, data.length, true);
+          cv.setUint32(24, data.length, true);
+          cv.setUint16(28, nameBytes.length, true);
+          cv.setUint16(30, 0, true);
+          cv.setUint16(32, 0, true);
+          cv.setUint16(34, 0, true);
+          cv.setUint16(36, 0, true);
+          cv.setUint32(38, 0, true);
+          cv.setUint32(42, offset, true);
+          centralParts.push(central, nameBytes);
+
+          offset += local.length + nameBytes.length + data.length;
+        }
+        const centralSize = centralParts.reduce((sum, p) => sum + p.length, 0);
+        const eocd = new Uint8Array(22);
+        const ev = new DataView(eocd.buffer);
+        ev.setUint32(0, 0x06054b50, true);
+        ev.setUint16(4, 0, true);
+        ev.setUint16(6, 0, true);
+        ev.setUint16(8, entries.length, true);
+        ev.setUint16(10, entries.length, true);
+        ev.setUint32(12, centralSize, true);
+        ev.setUint32(16, offset, true);
+        ev.setUint16(20, 0, true);
+        return new Blob([...localParts, ...centralParts, eocd], { type: "application/zip" });
+      }
+
+      async function exportCertificatesZip() {
+        if (certZipBusy) {
+          certZipCancel = true;
+          certCleanupProgressText = "Đang dừng xuất ZIP...";
+          updateCertCleanupProgressDom();
+          return;
+        }
+        const all = flattenCertificateList();
+        const chosen =
+          certCleanupFolder === "all"
+            ? all
+            : all.filter((c) => normalizeFolderKey(getCertFolder(c)) === certCleanupFolder);
+        if (!chosen.length) return;
+        const exportLabel =
+          certCleanupFolder === "all"
+            ? ""
+            : (getCertFolderGroups(all).find((g) => g.key === certCleanupFolder)?.label || certCleanupFolder);
+        const folderLabelByKey = new Map(getCertFolderGroups(all).map((g) => [g.key, g.label]));
+
+        certZipBusy = true;
+        certZipCancel = false;
+        certCleanupProgressText = "Đang chuẩn bị xuất file ZIP...";
+        updateCertCleanupProgressDom();
+        renderActiveTab();
+        try {
+          const entries = [];
+          const usedNames = new Map();
+          let skipped = 0;
+          for (let i = 0; i < chosen.length; i++) {
+            if (certZipCancel) break;
+            const cert = chosen[i];
+            certCleanupProgressText = `Đang đóng gói ${i + 1}/${chosen.length} ảnh...`;
+            updateCertCleanupProgressDom();
+            let blob = null;
+            try {
+              blob = await fetchCertBlob(cert);
+            } catch (_) {
+              blob = null;
+            }
+            if (!blob) {
+              skipped += 1;
+              continue;
+            }
+
+            const year = String(folderLabelByKey.get(normalizeFolderKey(getCertFolder(cert))) || getCertFolder(cert));
+            const studentFolder = `${sanitizeZipSegment(cert.studentName, "Khong_ten")}_${sanitizeZipSegment(cert.mssv, "khong_mssv")}`;
+            const baseName = sanitizeZipSegment(cert.name, `anh_${cert.id}`);
+            const ext = certFileExtension(blob.type || cert.raw?.mime_type, baseName);
+            const stem = baseName.replace(/\.[a-z0-9]{2,5}$/i, "");
+            let fileName = `${stem}${ext}`;
+            const key = `${year}/${studentFolder}/${fileName}`.toLowerCase();
+            const seen = (usedNames.get(key) || 0) + 1;
+            usedNames.set(key, seen);
+            if (seen > 1) fileName = `${stem}_${seen}${ext}`;
+
+            entries.push({
+              path: `${year}/${studentFolder}/${fileName}`,
+              data: new Uint8Array(await blob.arrayBuffer()),
+              date: new Date()
+            });
+            if (i % 3 === 0) await new Promise((r) => setTimeout(r, 0));
+          }
+          if (certZipCancel) {
+            certCleanupStatus = { type: "info", html: "⏹ Đã dừng xuất ZIP." };
+            return;
+          }
+          if (!entries.length) throw new Error("Không tải được ảnh nào để xuất ZIP.");
+
+          certCleanupProgressText = `Đang tạo file ZIP (${entries.length} ảnh)...`;
+          updateCertCleanupProgressDom();
+          const zipBlob = buildZipBlob(entries);
+          const url = URL.createObjectURL(zipBlob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "Giấy chứng nhận.zip";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+          certCleanupStatus = {
+            type: "info",
+            html: `✅ Đã xuất file ZIP cho <strong>${entries.length}</strong> hình ảnh${exportLabel ? ` của <strong>${escapeHtml(exportLabel)}</strong>` : ""}.${skipped ? ` <strong>${skipped}</strong> ảnh không tải được nên bị bỏ qua.` : ""}`
+          };
+        } catch (err) {
+          certCleanupStatus = { type: "error", html: `❌ Lỗi xuất ZIP: ${escapeHtml(err.message || err)}` };
+        } finally {
+          certZipBusy = false;
+          certZipCancel = false;
+          certCleanupProgressText = "";
+          renderActiveTab();
+        }
+      }
+
+      function openCertFolderDeleteModal(folderKey) {
+        const group = getCertFolderGroups(flattenCertificateList()).find((g) => g.key === folderKey);
+        const ids = (group?.certs || []).map((c) => c.id);
+        if (!ids.length) return;
+        const label = group?.label || folderKey;
+        const folderWord = /^\d{4}$/.test(String(label)) ? `năm ${label}` : `thư mục ${label}`;
+        openModal(
+          `Xóa hình ảnh ${/^\d{4}$/.test(String(label)) ? `năm ${label}` : label}`,
+          `
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <p style="font-size:14px; margin:0;">Bạn muốn xóa toàn bộ hình ảnh ${escapeHtml(folderWord)}?</p>
+            <p style="font-size:13px; margin:0; color:var(--danger); font-weight:600;">
+              Có ${ids.length} hình ảnh. Hành động này không thể hoàn tác.
+            </p>
+            <input id="cert-year-delete-code" class="excel-input" type="password" inputmode="numeric" autocomplete="off" placeholder="Nhập mật mã (0000)" />
+            <div id="cert-year-delete-msg" style="font-size:13px; color:var(--danger); font-weight:600;"></div>
+            <div class="toolbar-row" style="justify-content:flex-end;">
+              <button id="cert-year-delete-cancel" type="button" class="btn-excel btn-excel-secondary">Hủy</button>
+              <button id="cert-year-delete-confirm" type="button" class="btn-excel btn-excel-danger">✔ Xác nhận xóa</button>
+            </div>
+          </div>
+          `
+        );
+        const codeEl = document.getElementById("cert-year-delete-code");
+        const msgEl = document.getElementById("cert-year-delete-msg");
+        codeEl?.focus();
+        document.getElementById("cert-year-delete-cancel")?.addEventListener("click", () => {
+          appModal.classList.add("hidden");
+        });
+        const confirmDelete = async () => {
+          if (String(codeEl?.value || "").trim() !== "0000") {
+            if (msgEl) msgEl.textContent = "Mật mã không đúng. Vui lòng nhập 0000.";
+            codeEl?.focus();
+            return;
+          }
+          appModal.classList.add("hidden");
+          await deleteCertificatesByIds(ids);
+        };
+        document.getElementById("cert-year-delete-confirm")?.addEventListener("click", confirmDelete);
+        codeEl?.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") confirmDelete();
+        });
+      }
+
+      // Danh sách phẳng tất cả giấy chứng nhận đang có trong Supabase.
+      function flattenCertificateList() {
+        const certs = getCerts();
+        const students = getStudents();
+        const byMssv = new Map(students.map((s) => [s.mssv, s]));
+        const out = [];
+        Object.keys(certs).forEach((mssvKey) => {
+          (certs[mssvKey] || []).forEach((c) => {
+            const mssv = c.mssv || mssvKey;
+            const stu = byMssv.get(mssv);
+            out.push({
+              id: String(c.id),
+              mssv,
+              name: c.name || "",
+              file_size: Number(c.file_size || 0),
+              uploadedAt: c.uploadedAt || "",
+              storage_path: c.storage_path || "",
+              dataUrl: c.dataUrl || "",
+              studentName: stu ? stu.name : "",
+              lop: stu ? stu.lop || "" : "",
+              raw: c
+            });
+          });
+        });
+        return out;
+      }
+
+      function filterCertificateList(list, query) {
+        const q = normalizeText(query);
+        if (!q) return list;
+        return list.filter(
+          (c) =>
+            normalizeText(c.mssv).includes(q) ||
+            normalizeText(c.studentName).includes(q) ||
+            normalizeText(c.lop).includes(q) ||
+            normalizeText(c.name).includes(q)
+        );
+      }
+
+      async function fetchCertBlob(cert) {
+        const tryFetch = async (url) => {
+          if (!url) return null;
+          try {
+            const res = await fetch(url, { cache: "force-cache" });
+            if (!res.ok) return null;
+            return await res.blob();
+          } catch (_) {
+            return null;
+          }
+        };
+        let blob = await tryFetch(cert.dataUrl);
+        if (!blob && cert.storage_path) {
+          const fresh = await window.SupabaseService.getCertSignedUrl(cert.storage_path);
+          blob = await tryFetch(fresh);
+          if (blob && fresh) cert.dataUrl = fresh;
+        }
+        return blob;
+      }
+
+      function fingerprintBitmap(bmp) {
+        const hc = document.createElement("canvas");
+        hc.width = 9;
+        hc.height = 8;
+        const ctx = hc.getContext("2d");
+        ctx.drawImage(bmp, 0, 0, 9, 8);
+        const d = ctx.getImageData(0, 0, 9, 8).data;
+        let bits = 0n;
+        for (let y = 0; y < 8; y++) {
+          for (let x = 0; x < 8; x++) {
+            const i = (y * 9 + x) * 4;
+            const j = (y * 9 + x + 1) * 4;
+            const l1 = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            const l2 = 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
+            if (l1 > l2) bits |= 1n << BigInt(y * 8 + x);
+          }
+        }
+        hc.width = 0;
+        hc.height = 0;
+
+        // Ảnh xám 32x32 để đối chiếu cấu trúc (giảm nhận nhầm 2 giấy khác nhau cùng mẫu).
+        const gc = document.createElement("canvas");
+        gc.width = 32;
+        gc.height = 32;
+        const gctx = gc.getContext("2d");
+        gctx.drawImage(bmp, 0, 0, 32, 32);
+        const gd = gctx.getImageData(0, 0, 32, 32).data;
+        const gray = new Uint8Array(1024);
+        for (let p = 0, i = 0; p < 1024; p++, i += 4) {
+          gray[p] = Math.round(0.299 * gd[i] + 0.587 * gd[i + 1] + 0.114 * gd[i + 2]);
+        }
+        gc.width = 0;
+        gc.height = 0;
+        return { bits, gray };
+      }
+
+      function bitmapToThumb(bmp, maxDim = 220, quality = 0.6) {
+        const scale = Math.min(1, maxDim / Math.max(1, bmp.width, bmp.height));
+        const tw = Math.max(1, Math.round(bmp.width * scale));
+        const th = Math.max(1, Math.round(bmp.height * scale));
+        const c = document.createElement("canvas");
+        c.width = tw;
+        c.height = th;
+        c.getContext("2d").drawImage(bmp, 0, 0, tw, th);
+        const url = c.toDataURL("image/jpeg", quality);
+        c.width = 0;
+        c.height = 0;
+        return url;
+      }
+
+      // Đọc 1 ảnh chứng nhận 1 lần duy nhất: tạo ảnh thu nhỏ nhẹ + mã băm nhận diện.
+      function analyzeCertImage(cert) {
+        const cached = certAnalysisCache.get(cert.id);
+        if (cached) return cached;
+        const promise = (async () => {
+          const entry = { thumb: "", hash: null, error: "" };
+          try {
+            const blob = await fetchCertBlob(cert);
+            if (!blob) throw new Error("Không tải được ảnh");
+            const bmp = await createImageBitmap(blob);
+            try {
+              entry.thumb = bitmapToThumb(bmp);
+              entry.hash = fingerprintBitmap(bmp);
+            } finally {
+              bmp.close();
+            }
+          } catch (err) {
+            entry.error = err.message || "Lỗi đọc ảnh";
+          }
+          if (entry.error) certAnalysisCache.delete(cert.id);
+          else certAnalysisCache.set(cert.id, entry);
+          return entry;
+        })();
+        certAnalysisCache.set(cert.id, promise);
+        return promise;
+      }
+
+      function hammingDistance(a, b) {
+        let v = a ^ b;
+        let n = 0;
+        while (v) {
+          v &= v - 1n;
+          n++;
+        }
+        return n;
+      }
+
+      // Hai ảnh được coi là "gần giống" khi vừa gần nhau về cấu trúc (dHash)
+      // vừa tương quan cao về ảnh xám 32x32 (tránh nhầm 2 giấy khác nhau cùng mẫu).
+      function isSimilarFingerprint(a, b, threshold) {
+        if (!a || !b) return false;
+        if (hammingDistance(a.bits, b.bits) > threshold) return false;
+        const n = a.gray.length;
+        let ma = 0;
+        let mb = 0;
+        for (let i = 0; i < n; i++) {
+          ma += a.gray[i];
+          mb += b.gray[i];
+        }
+        ma /= n;
+        mb /= n;
+        let num = 0;
+        let da = 0;
+        let db = 0;
+        for (let i = 0; i < n; i++) {
+          const va = a.gray[i] - ma;
+          const vb = b.gray[i] - mb;
+          num += va * vb;
+          da += va * va;
+          db += vb * vb;
+        }
+        const corr = num / Math.sqrt((da || 1) * (db || 1));
+        const minCorr = Math.max(0.78, 0.92 - threshold * 0.006);
+        return corr >= minCorr;
+      }
+
+      function updateCertCleanupProgressDom() {
+        const el = document.getElementById("cert-cleanup-progress-text");
+        if (el) el.textContent = certCleanupProgressText;
+      }
+
+      async function fillCertCleanupThumbs(container, token) {
+        const imgs = Array.from(container.querySelectorAll("img.cert-cleanup-img"));
+        for (const img of imgs) {
+          if (token !== certCleanupRenderToken) return;
+          const cert = certCleanupById.get(img.dataset.id);
+          if (!cert) continue;
+          const info = await analyzeCertImage(cert);
+          if (token !== certCleanupRenderToken) return;
+          if (info.thumb) img.src = info.thumb;
+          img.title = info.error || `${cert.studentName || cert.mssv} • ${cert.name}`;
+          // Nhường lượt cho giao diện để không bị khựng khi tải nhiều ảnh.
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      async function findSimilarCertificates(threshold = CERT_SIMILARITY_THRESHOLD) {
+        if (certRefHash === null) throw new Error("Hãy chọn 1 ảnh mẫu trước.");
+        if (certCleanupBusy) return [];
+        const all = flattenCertificateList().filter(
+          (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
+        );
+        certCleanupBusy = true;
+        certSimilarityRunning = true;
+        certSimilarityCancel = false;
+        certCleanupProgressText = "Đang phân tích ảnh...";
+        updateCertCleanupProgressDom();
+        const hits = [];
+        let nextIndex = 0;
+        let done = 0;
+        let cancelledRun = false;
+        try {
+          const concurrency = Math.max(1, Math.min(CERT_ANALYZE_CONCURRENCY, all.length));
+          const runners = Array.from({ length: concurrency }, async () => {
+            while (activeTab === "lookup" && !certSimilarityCancel) {
+              const i = nextIndex++;
+              if (i >= all.length) return;
+              const info = await analyzeCertImage(all[i]);
+              done += 1;
+              certCleanupProgressText = `Đang so sánh ảnh ${done}/${all.length}... (${concurrency} ảnh cùng lúc)`;
+              updateCertCleanupProgressDom();
+              if (info.hash !== null && isSimilarFingerprint(info.hash, certRefHash, threshold)) {
+                hits.push({ index: i, cert: all[i] });
+              }
+            }
+          });
+          await Promise.all(runners);
+        } finally {
+          cancelledRun = certSimilarityCancel;
+          certCleanupBusy = false;
+          certSimilarityRunning = false;
+          certSimilarityCancel = false;
+        }
+        if (cancelledRun) return null;
+        return hits.sort((a, b) => a.index - b.index).map((h) => h.cert);
+      }
+
+      async function deleteCertificatesByIds(ids) {
+        if (certCleanupBusy) return;
+        const idSet = new Set(ids);
+        const targets = flattenCertificateList().filter((c) => idSet.has(c.id));
+        if (targets.length === 0) return;
+        certCleanupBusy = true;
+        let ok = 0;
+        let fail = 0;
+        try {
+          for (let i = 0; i < targets.length; i++) {
+            certCleanupProgressText = `Đang xóa ${i + 1}/${targets.length} ảnh...`;
+            updateCertCleanupProgressDom();
+            try {
+              await window.SupabaseService.deleteCertificate(targets[i].raw);
+              certAnalysisCache.delete(targets[i].id);
+              certCleanupSelected.delete(targets[i].id);
+              ok++;
+            } catch (_) {
+              fail++;
+            }
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        } finally {
+          certCleanupBusy = false;
+        }
+        certCleanupStatus = {
+          type: fail ? "error" : "info",
+          html: `🗑 Đã xóa <strong>${ok}</strong> hình ảnh${fail ? ` — <strong>${fail}</strong> ảnh bị lỗi` : ""}.`
+        };
+        renderActiveTab();
+      }
+
+      function buildCertCleanupPanel() {
+        if (!certCleanupOpen) return "";
+        certCleanupRenderToken += 1;
+        const token = certCleanupRenderToken;
+        const all = flattenCertificateList();
+        certCleanupById = new Map(all.map((c) => [c.id, c]));
+        for (const id of Array.from(certCleanupSelected)) {
+          if (!certCleanupById.has(id)) certCleanupSelected.delete(id);
+        }
+        if (certRefPendingId && !certCleanupById.has(certRefPendingId)) {
+          certRefPendingId = null;
+          certRefHash = null;
+          certRefThumb = "";
+        }
+
+        const folderGroups = getCertFolderGroups(all);
+
+        const filtered = filterCertificateList(all, certCleanupFilter).filter(
+          (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
+        );
+        const activeFolderLabel =
+          certCleanupFolder === "all"
+            ? ""
+            : (folderGroups.find((g) => g.key === certCleanupFolder)?.label || certCleanupFolder);
+        const totalPages = Math.max(1, Math.ceil(filtered.length / CERT_CLEANUP_PAGE_SIZE));
+        certCleanupPage = Math.min(Math.max(1, certCleanupPage), totalPages);
+        const pageStart = (certCleanupPage - 1) * CERT_CLEANUP_PAGE_SIZE;
+        const pageItems = filtered.slice(pageStart, pageStart + CERT_CLEANUP_PAGE_SIZE);
+        const totalSize = all.reduce((sum, c) => sum + c.file_size, 0);
+        const selectedCount = certCleanupSelected.size;
+
+        const cardsHtml = pageItems
+          .map((c) => {
+            const checked = certCleanupSelected.has(c.id);
+            return `
+              <div class="cert-card" style="position:relative; border-color:${checked ? "var(--excel-green)" : "var(--excel-border)"};">
+                <label style="position:absolute; top:6px; left:6px; z-index:2; background:#fff; border-radius:4px; padding:2px 6px; display:flex; gap:5px; align-items:center; font-size:12px; box-shadow:0 1px 3px rgba(0,0,0,.18); cursor:pointer;">
+                  <input type="checkbox" class="cert-cleanup-cb" data-id="${escapeHtml(c.id)}" ${checked ? "checked" : ""} />
+                </label>
+                <img class="cert-cleanup-img" data-id="${escapeHtml(c.id)}" src="${CERT_IMG_PLACEHOLDER}" alt="${escapeHtml(c.name)}" loading="lazy" decoding="async" draggable="true" style="cursor:grab;" />
+                <div class="cert-card-footer" style="display:block;">
+                  <div style="font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(c.studentName || c.mssv)}">
+                    ${escapeHtml(c.studentName || "(không có hồ sơ)")}
+                  </div>
+                  <div style="color:var(--text-muted); font-size:11px; margin-top:2px;">
+                    MSSV: ${escapeHtml(c.mssv)}${c.lop ? ` • ${escapeHtml(c.lop)}` : ""} • ${formatBytes(c.file_size)} • ${escapeHtml(certFolderDisplay(getCertFolder(c)))}
+                  </div>
+                  <div style="display:flex; justify-content:space-between; gap:6px; margin-top:5px;">
+                    <button type="button" class="btn-excel btn-excel-secondary btn-cert-cleanup-view" data-id="${escapeHtml(c.id)}" style="padding:2px 8px; font-size:11px;">Xem</button>
+                    <button type="button" class="btn-excel btn-excel-danger btn-cert-cleanup-del-one" data-id="${escapeHtml(c.id)}" style="padding:2px 8px; font-size:11px;">Xóa</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+        setTimeout(() => {
+          const grid = document.getElementById("cert-cleanup-grid");
+          if (grid) fillCertCleanupThumbs(grid, token);
+        }, 0);
+
+        return `
+          <div class="excel-card" style="border:2px solid #fca5a5; background:#fff7f7;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <h3 style="font-size:15.5px; color:#b91c1c; margin:0;">🗑 Quản lý &amp; Xóa hình ảnh giấy chứng nhận</h3>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <button id="cert-cleanup-export-zip" type="button" class="btn-excel" style="padding:4px 10px; font-size:12px; background:#16a34a; border-color:#15803d; color:#fff;" ${all.length ? "" : "disabled"} title="${certZipBusy ? "Nhấn để dừng xuất ZIP" : "Xuất hình ảnh ra file ZIP"}">
+                  ${certZipBusy ? "⏹ Dừng xuất ZIP" : "⬇ Xuất file Zip"}
+                </button>
+                <button id="cert-cleanup-close" type="button" class="btn-excel btn-excel-secondary" style="padding:4px 10px; font-size:12px;">✕ Đóng</button>
+              </div>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:10px; padding:8px 10px; background:#fff; border:1px solid #fecaca; border-radius:6px;">
+              <span style="font-size:12.5px; font-weight:700; color:#b91c1c;">Năm:</span>
+              <button type="button" class="cert-folder-chip" data-cert-folder="all" style="padding:4px 12px; font-size:12.5px; font-weight:${certCleanupFolder === "all" ? "700" : "600"}; border:1.5px solid ${certCleanupFolder === "all" ? "#b91c1c" : "var(--excel-border)"}; border-radius:999px; background:${certCleanupFolder === "all" ? "#fee2e2" : "#fff"}; color:${certCleanupFolder === "all" ? "#b91c1c" : "inherit"}; cursor:pointer;">
+                Tất cả (${all.length})
+              </button>
+              ${folderGroups
+                .map((g) => {
+                  const active = certCleanupFolder === g.key;
+                  return `
+                    <span style="display:inline-flex; align-items:stretch; border:1.5px solid ${active ? "#b91c1c" : "var(--excel-border)"}; border-radius:999px; overflow:hidden; background:${active ? "#fee2e2" : "#fff"};">
+                      <button type="button" class="cert-folder-chip" data-cert-folder="${escapeHtml(g.key)}" style="border:0; background:transparent; padding:4px 10px; font-size:12.5px; font-weight:${active ? "700" : "600"}; color:${active ? "#b91c1c" : "inherit"}; cursor:pointer;">
+                        ${escapeHtml(certFolderDisplay(g.label))} (${g.certs.length})
+                      </button>
+                      <button type="button" class="cert-folder-del" data-folder="${escapeHtml(g.key)}" title="Xóa toàn bộ hình ảnh ${escapeHtml(certFolderDisplay(g.label))}" style="border:0; border-left:1px solid #fca5a5; background:#fff1f2; color:#b91c1c; padding:2px 8px; cursor:pointer; font-size:12.5px;">
+                        🗑
+                      </button>
+                    </span>`;
+                })
+                .join("")}
+            </div>
+
+            <div class="stats-row" style="margin-bottom:10px;">
+              <div class="stat-cell"><div class="stat-cell-label">Tổng số ảnh</div><div class="stat-cell-value">${all.length}</div></div>
+              <div class="stat-cell"><div class="stat-cell-label">Đang chọn</div><div class="stat-cell-value" style="color:var(--danger);">${selectedCount}</div></div>
+              <div class="stat-cell"><div class="stat-cell-label">Dung lượng</div><div class="stat-cell-value">${formatBytes(totalSize)}</div></div>
+              <div class="stat-cell"><div class="stat-cell-label">Trang</div><div class="stat-cell-value">${certCleanupPage}/${totalPages}</div></div>
+            </div>
+
+            <div class="toolbar-row" style="margin-bottom:8px;">
+              <input id="cert-cleanup-search" class="excel-input" type="text" value="${escapeHtml(certCleanupFilter)}" placeholder="Lọc theo MSSV, Họ tên, Lớp hoặc tên file..." style="min-width:260px; flex:1;" />
+              <button id="cert-cleanup-select-page" type="button" class="btn-excel btn-excel-secondary">☑ Chọn trang này</button>
+              <button id="cert-cleanup-clear" type="button" class="btn-excel btn-excel-secondary" ${selectedCount ? "" : "disabled"}>✖ Bỏ chọn (${selectedCount})</button>
+              <button id="cert-cleanup-delete-selected" type="button" class="btn-excel btn-excel-danger" ${selectedCount ? "" : "disabled"}>🗑 Xóa ảnh đã chọn (${selectedCount})</button>
+              <button id="cert-cleanup-delete-all" type="button" class="btn-excel btn-excel-danger" ${all.length ? "" : "disabled"}>🗑 Xóa TẤT CẢ ảnh (${all.length})</button>
+            </div>
+
+            <div id="cert-cleanup-progress-text" style="font-size:12.5px; color:#b91c1c; font-weight:600; margin-bottom:6px;">${escapeHtml(certCleanupProgressText)}</div>
+            ${
+              certCleanupStatus
+                ? `<div class="checkin-result-banner banner-${certCleanupStatus.type}" style="margin-bottom:10px;">${certCleanupStatus.html}</div>`
+                : ""
+            }
+
+            <div style="padding:10px; background:#fff; border:1px dashed #fca5a5; border-radius:6px; margin-bottom:12px;">
+              <div style="font-weight:700; font-size:13px; color:#b91c1c; margin-bottom:6px;">
+                🧠 Kéo 1 hình từ danh sách bên dưới lên ô này để nhận diện giấy chứng nhận giống nhau${activeFolderLabel ? ` trong ${escapeHtml(certFolderDisplay(activeFolderLabel))}` : ""}
+              </div>
+              <div id="cert-cleanup-ref-drop" style="display:flex; align-items:center; gap:10px; padding:8px; border:2px dashed #b91c1c; border-radius:6px; background:#fff; min-height:64px; cursor:copy;">
+                ${
+                  certRefThumb
+                    ? `<img src="${certRefThumb}" alt="Ảnh mẫu" style="width:72px; height:54px; object-fit:cover; border:2px solid #b91c1c; border-radius:4px;" />`
+                    : `<span style="color:var(--text-muted); font-size:13px;">⬇ Kéo hình ảnh vào ô này</span>`
+                }
+              </div>
+              <div class="toolbar-row" style="margin-top:8px;">
+                <button id="cert-cleanup-confirm-ref" type="button" class="btn-excel btn-excel-primary" ${certRefPendingId ? "" : "disabled"}>Nhận diện</button>
+                <button id="cert-cleanup-delete-similar" type="button" class="btn-excel btn-excel-danger" ${certRefHash === null ? "disabled" : ""}>Xóa tất cả</button>
+              </div>
+            </div>
+
+            ${
+              pageItems.length === 0
+                ? `<p style="color:var(--text-muted); font-size:13px;">Không có hình ảnh nào phù hợp bộ lọc.</p>`
+                : `<div id="cert-cleanup-grid" class="cert-thumb-grid">${cardsHtml}</div>`
+            }
+
+            <div class="toolbar-row" style="justify-content:center; margin-top:10px;">
+              <button id="cert-cleanup-prev" type="button" class="btn-excel btn-excel-secondary" ${certCleanupPage <= 1 ? "disabled" : ""}>◀ Trang trước</button>
+              <span style="font-size:12.5px; align-self:center;">Trang ${certCleanupPage}/${totalPages} • ${filtered.length} ảnh</span>
+              <button id="cert-cleanup-next" type="button" class="btn-excel btn-excel-secondary" ${certCleanupPage >= totalPages ? "disabled" : ""}>Trang sau ▶</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function bindCertCleanupEvents(ws) {
+        if (!certCleanupOpen) return;
+        const rerender = () => renderAdminLookup(ws);
+
+        document.getElementById("cert-cleanup-close")?.addEventListener("click", () => {
+          certCleanupOpen = false;
+          rerender();
+        });
+
+        document.querySelectorAll("[data-cert-folder]").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            if (certSimilarityRunning) certSimilarityCancel = true;
+            certCleanupFolder = chip.dataset.certFolder;
+            certCleanupPage = 1;
+            certCleanupSelected.clear();
+            certRefPendingId = null;
+            certRefHash = null;
+            certRefThumb = "";
+            rerender();
+          });
+        });
+
+        document.querySelectorAll(".cert-folder-del").forEach((btn) => {
+          btn.addEventListener("click", () => openCertFolderDeleteModal(btn.dataset.folder));
+        });
+
+        document.getElementById("cert-cleanup-export-zip")?.addEventListener("click", () => {
+          exportCertificatesZip();
+        });
+
+        const searchEl = document.getElementById("cert-cleanup-search");
+        searchEl?.addEventListener("input", (e) => {
+          certCleanupFilter = e.target.value;
+          certCleanupPage = 1;
+          rerender();
+          const again = document.getElementById("cert-cleanup-search");
+          if (again) {
+            again.focus();
+            again.setSelectionRange(again.value.length, again.value.length);
+          }
+        });
+
+        document.getElementById("cert-cleanup-select-page")?.addEventListener("click", () => {
+          const filtered = filterCertificateList(flattenCertificateList(), certCleanupFilter).filter(
+            (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
+          );
+          const start = (certCleanupPage - 1) * CERT_CLEANUP_PAGE_SIZE;
+          filtered.slice(start, start + CERT_CLEANUP_PAGE_SIZE).forEach((c) => certCleanupSelected.add(c.id));
+          rerender();
+        });
+
+        document.getElementById("cert-cleanup-clear")?.addEventListener("click", () => {
+          certCleanupSelected.clear();
+          rerender();
+        });
+
+        document.querySelectorAll(".cert-cleanup-cb").forEach((cb) => {
+          cb.addEventListener("change", (e) => {
+            if (e.target.checked) certCleanupSelected.add(e.target.dataset.id);
+            else certCleanupSelected.delete(e.target.dataset.id);
+            rerender();
+          });
+        });
+
+        document.querySelectorAll(".btn-cert-cleanup-view").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const cert = certCleanupById.get(btn.dataset.id);
+            if (cert) openCertImageModal(cert.raw);
+          });
+        });
+
+        document.querySelectorAll(".btn-cert-cleanup-del-one").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const cert = certCleanupById.get(btn.dataset.id);
+            if (!cert) return;
+            if (!window.confirm(`Xóa hình ảnh "${cert.name}" của ${cert.studentName || cert.mssv}?`)) return;
+            await deleteCertificatesByIds([cert.id]);
+          });
+        });
+
+        document.getElementById("cert-cleanup-delete-selected")?.addEventListener("click", async () => {
+          const ids = Array.from(certCleanupSelected);
+          if (!ids.length) return;
+          if (!window.confirm(`Xóa ${ids.length} hình ảnh đã chọn? Hành động này không thể hoàn tác.`)) return;
+          await deleteCertificatesByIds(ids);
+        });
+
+        document.getElementById("cert-cleanup-delete-all")?.addEventListener("click", async () => {
+          const all = flattenCertificateList();
+          if (!all.length) return;
+          if (!window.confirm(`Xóa TẤT CẢ ${all.length} hình ảnh giấy chứng nhận? Hành động này không thể hoàn tác.`)) return;
+          await deleteCertificatesByIds(all.map((c) => c.id));
+        });
+
+        document.getElementById("cert-cleanup-prev")?.addEventListener("click", () => {
+          certCleanupPage = Math.max(1, certCleanupPage - 1);
+          rerender();
+        });
+        document.getElementById("cert-cleanup-next")?.addEventListener("click", () => {
+          certCleanupPage += 1;
+          rerender();
+        });
+
+        document.querySelectorAll("img.cert-cleanup-img").forEach((img) => {
+          img.addEventListener("dragstart", (e) => {
+            e.dataTransfer.setData("application/x-cert-id", img.dataset.id);
+            e.dataTransfer.setData("text/plain", img.dataset.id);
+            e.dataTransfer.effectAllowed = "copy";
+          });
+        });
+
+        const refDrop = document.getElementById("cert-cleanup-ref-drop");
+        if (refDrop) {
+          refDrop.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            refDrop.style.background = "#fee2e2";
+          });
+          refDrop.addEventListener("dragleave", () => {
+            refDrop.style.background = "#fff";
+          });
+          refDrop.addEventListener("drop", async (e) => {
+            e.preventDefault();
+            refDrop.style.background = "#fff";
+            const id = e.dataTransfer.getData("application/x-cert-id") || e.dataTransfer.getData("text/plain");
+            const cert = certCleanupById.get(id);
+            if (!cert) return;
+            certRefPendingId = id;
+            certRefHash = null;
+            certRefThumb = "";
+            certCleanupStatus = { type: "info", html: "⏳ Đang đọc ảnh mẫu..." };
+            rerender();
+            const info = await analyzeCertImage(cert);
+            if (info.error) {
+              certCleanupStatus = { type: "error", html: `❌ Không đọc được ảnh mẫu: ${escapeHtml(info.error)}` };
+            } else {
+              certRefThumb = info.thumb;
+              certCleanupStatus = { type: "info", html: "Đã chọn ảnh mẫu. Nhấn <strong>Nhận diện</strong> để tìm các giấy chứng nhận giống nhau." };
+            }
+            rerender();
+          });
+        }
+
+        document.getElementById("cert-cleanup-confirm-ref")?.addEventListener("click", async () => {
+          if (certSimilarityRunning) {
+            certSimilarityCancel = true;
+            certCleanupProgressText = "Đang dừng nhận diện...";
+            updateCertCleanupProgressDom();
+            const stopBtn = document.getElementById("cert-cleanup-confirm-ref");
+            if (stopBtn) {
+              stopBtn.textContent = "⏹ Đang dừng...";
+              stopBtn.disabled = true;
+            }
+            return;
+          }
+          const cert = certCleanupById.get(certRefPendingId);
+          if (!cert) return;
+          try {
+            certCleanupStatus = { type: "info", html: "⏳ Đang nhận diện các giấy chứng nhận giống nhau..." };
+            rerender();
+            const info = await analyzeCertImage(cert);
+            if (info.hash === null) throw new Error(info.error || "Không đọc được ảnh mẫu.");
+            certRefHash = info.hash;
+            certRefThumb = info.thumb;
+            const runBtn = document.getElementById("cert-cleanup-confirm-ref");
+            if (runBtn) {
+              runBtn.textContent = "⏹ Dừng";
+              runBtn.disabled = false;
+            }
+            const matches = await findSimilarCertificates();
+            if (matches === null) {
+              certCleanupStatus = { type: "info", html: "⏹ Đã dừng nhận diện." };
+              rerender();
+              return;
+            }
+            const filteredMatches = matches.filter((c) => c.id !== certRefPendingId);
+            certCleanupSelected.clear();
+            filteredMatches.forEach((c) => certCleanupSelected.add(c.id));
+            if (filteredMatches.length) {
+              const filtered = filterCertificateList(flattenCertificateList(), certCleanupFilter).filter(
+                (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
+              );
+              const idx = filtered.findIndex((c) => c.id === filteredMatches[0].id);
+              if (idx >= 0) certCleanupPage = Math.floor(idx / CERT_CLEANUP_PAGE_SIZE) + 1;
+            }
+            certCleanupStatus = {
+              type: filteredMatches.length ? "info" : "error",
+              html: filteredMatches.length
+                ? `🔍 Nhận diện được <strong>${filteredMatches.length}</strong> giấy chứng nhận giống ảnh mẫu (đã chọn sẵn). Kiểm tra rồi bấm “Xóa ảnh đã chọn”.`
+                : "Không tìm thấy giấy chứng nhận nào giống ảnh mẫu trong phạm vi đang chọn. Hãy thử ảnh mẫu khác."
+            };
+          } catch (err) {
+            certCleanupStatus = { type: "error", html: `❌ ${escapeHtml(err.message || err)}` };
+          }
+          rerender();
+        });
+
+        document.getElementById("cert-cleanup-delete-similar")?.addEventListener("click", async () => {
+          if (certRefHash === null || !certRefPendingId) return;
+          if (certSimilarityRunning) {
+            certSimilarityCancel = true;
+            certCleanupProgressText = "Đang dừng nhận diện...";
+            updateCertCleanupProgressDom();
+            return;
+          }
+          try {
+            certCleanupStatus = { type: "info", html: "⏳ Đang nhận diện các giấy chứng nhận giống nhau..." };
+            rerender();
+            const runBtn = document.getElementById("cert-cleanup-confirm-ref");
+            if (runBtn) {
+              runBtn.textContent = "⏹ Dừng";
+              runBtn.disabled = false;
+            }
+            const matches = await findSimilarCertificates();
+            if (matches === null) {
+              certCleanupStatus = { type: "info", html: "⏹ Đã dừng nhận diện." };
+              rerender();
+              return;
+            }
+            const filteredMatches = matches.filter((c) => c.id !== certRefPendingId);
+            if (!filteredMatches.length) {
+              certCleanupStatus = { type: "error", html: "Không tìm thấy giấy chứng nhận nào giống ảnh mẫu." };
+              rerender();
+              return;
+            }
+            if (!window.confirm(`Tìm thấy ${filteredMatches.length} giấy chứng nhận giống ảnh mẫu. Xóa tất cả ${filteredMatches.length} ảnh này? Hành động không thể hoàn tác.`)) {
+              certCleanupStatus = { type: "info", html: `Đã hủy xóa. Tìm thấy <strong>${filteredMatches.length}</strong> ảnh giống.` };
+              rerender();
+              return;
+            }
+            await deleteCertificatesByIds(filteredMatches.map((c) => c.id));
+          } catch (err) {
+            certCleanupStatus = { type: "error", html: `❌ ${escapeHtml(err.message || err)}` };
+            rerender();
+          }
+        });
+      }
+
+      function renderAdminLookup(ws) {
+        if (certCleanupBusy) {
+          updateCertCleanupProgressDom();
+          return;
+        }
+        updateFormulaBar("D4", `=TRA_CUU(MSSV_HOAC_HO_TEN, UPLOAD_GIAY_CHUNG_NHAN, XOA_TAI_KHOAN)`);
+        const students = getStudents();
+        const certs = getCerts();
+        const uploadFolderGroups = getCertFolderGroups(flattenCertificateList());
+        const selectedUploadFolder =
+          certCleanupFolder !== "all"
+            ? (uploadFolderGroups.find((g) => g.key === certCleanupFolder)?.label || "2026")
+            : (uploadFolderGroups[0]?.label || "2026");
+        const foundStu = lookupResultMssv
+          ? students.find((s) => s.mssv === lookupResultMssv)
+          : null;
+        const stuCerts = foundStu ? certs[foundStu.mssv] || [] : [];
+        const studentFolderCounts = new Map();
+        stuCerts.forEach((c) => {
+          const key = normalizeFolderKey(getCertFolder(c));
+          studentFolderCounts.set(key, (studentFolderCounts.get(key) || 0) + 1);
+        });
+        const displayStuCerts =
+          studentCertFolderFilter === "all"
+            ? stuCerts
+            : stuCerts.filter((c) => normalizeFolderKey(getCertFolder(c)) === studentCertFolderFilter);
+
+        const q = normalizeText(lookupFilter);
+        const filtered = students.filter((s) => {
+          if (!q) return true;
+          return (
+            normalizeText(s.name).includes(q) ||
+            normalizeText(s.mssv).includes(q) ||
+            normalizeText(s.lop).includes(q)
+          );
+        });
+
+        ws.innerHTML = `
+          <div class="panel-header">
+            <h2 class="panel-title">🔍 Tra Cứu Thông Tin &amp; Upload Giấy Chứng Nhận (${students.length})</h2>
+          </div>
+
+          <div class="excel-card">
+            <div class="toolbar-row">
+              <input id="admin-lookup-input" class="excel-input" style="min-width:300px;" type="text" value="${escapeHtml(lookupFilter)}" placeholder="Nhập MSSV, Họ tên hoặc Lớp để lọc / tra cứu..." />
+              <button id="btn-admin-lookup" class="btn-excel btn-excel-primary" type="button">Tra cứu</button>
+              <button id="btn-batch-ocr" class="btn-excel btn-excel-secondary" type="button" style="border-color:var(--excel-green); color:var(--excel-green-dark);">☁ UPLOAD HÀNG LOẠT</button>
+              <button id="btn-toggle-cert-cleanup" class="btn-excel ${certCleanupOpen ? "btn-excel-primary" : "btn-excel-danger"}" type="button">🗑 XÓA HÌNH ẢNH</button>
+              ${
+                lookupFilter
+                  ? `<button id="btn-clear-lookup-filter" class="btn-excel btn-excel-secondary" type="button">Hiện tất cả</button>`
+                  : ""
+              }
+            </div>
+            <div id="admin-lookup-msg" style="margin-top:8px; font-size:13px; color:var(--danger); font-weight:600;"></div>
+            ${
+              lookupStatusBanner
+                ? `<div class="checkin-result-banner banner-${lookupStatusBanner.type}" style="margin-top:10px;">${lookupStatusBanner.html}</div>`
+                : ""
+            }
+          </div>
+
+          ${buildCertCleanupPanel()}
+
+          ${
+            foundStu
+              ? `
+            <div class="excel-card">
+              <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px;">
+                <h3 style="font-size:16px; color:var(--excel-green-dark); margin:0;">Thông Tin Sinh Viên Đang Chọn</h3>
+                <div class="toolbar-row">
+                  <button id="btn-edit-one-account" class="btn-excel btn-excel-secondary" type="button" style="padding:6px 12px; font-size:13px;">
+                    ✏️ Sửa thông tin
+                  </button>
+                  <button id="btn-delete-one-account" class="btn-excel btn-excel-danger" type="button" style="padding:6px 12px; font-size:13px;">
+                    🗑️ Xóa tài khoản này
+                  </button>
+                  <button id="btn-close-selected-stu" class="btn-excel btn-excel-secondary" type="button" style="padding:6px 12px; font-size:13px;">
+                    ✕ Đóng chi tiết
+                  </button>
+                </div>
+              </div>
+              <div class="excel-table-wrap" style="margin-bottom:16px;">
+                <table class="excel-table">
+                  <thead>
+                    <tr class="col-headers">
+                      <th>Họ và tên</th>
+                      <th>MSSV</th>
+                      <th>Lớp</th>
+                      <th>Ngày sinh</th>
+                      <th>Số giấy chứng nhận</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>${escapeHtml(foundStu.name)}</strong></td>
+                      <td>${escapeHtml(foundStu.mssv)}</td>
+                      <td>${escapeHtml(foundStu.lop || "-")}</td>
+                      <td>${escapeHtml(foundStu.dob || "-")}</td>
+                      <td><span class="status-pill status-ok">${stuCerts.length} hình ảnh</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div style="padding:14px; background:var(--excel-header-bg); border:1px solid var(--excel-border); border-radius:6px;">
+                <div style="font-weight:700; font-size:14px; margin-bottom:8px;">
+                  📤 Upload hình ảnh Giấy chứng nhận cho ${escapeHtml(foundStu.name)} (${escapeHtml(foundStu.mssv)})
+                </div>
+                <div class="toolbar-row">
+                  <input id="cert-file-input" type="file" accept="image/*" multiple class="excel-input" />
+                  <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600;">
+                    Thư mục:
+                    <input id="cert-upload-folder" class="excel-input" list="cert-upload-folder-options" value="${escapeHtml(selectedUploadFolder)}" placeholder="Nhập" style="min-width:150px;" />
+                    <datalist id="cert-upload-folder-options">
+                      ${uploadFolderGroups
+                        .map(
+                          (g) =>
+                            `<option value="${escapeHtml(g.label)}">${escapeHtml(certFolderDisplay(g.label))} (${g.certs.length})</option>`
+                        )
+                        .join("")}
+                    </datalist>
+                  </label>
+                </div>
+              </div>
+
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:10px 0;">
+                <span style="font-size:12.5px; font-weight:700; color:var(--excel-green-dark);">Năm:</span>
+                <button type="button" class="btn-excel ${studentCertFolderFilter === "all" ? "btn-excel-primary" : "btn-excel-secondary"}" data-student-cert-folder="all" style="padding:3px 10px; font-size:12px;">
+                  Tất cả (${stuCerts.length})
+                </button>
+                ${uploadFolderGroups
+                  .map((g) => {
+                    const active = studentCertFolderFilter === g.key;
+                    return `<button type="button" class="btn-excel ${active ? "btn-excel-primary" : "btn-excel-secondary"}" data-student-cert-folder="${escapeHtml(g.key)}" style="padding:3px 10px; font-size:12px;">
+                      ${escapeHtml(certFolderDisplay(g.label))} (${studentFolderCounts.get(g.key) || 0})
+                    </button>`;
+                  })
+                  .join("")}
+              </div>
+
+              <div class="cert-thumb-grid">
+                ${
+                  displayStuCerts.length === 0
+                    ? `<p style="color:var(--text-muted); font-size:13px; grid-column:1/-1;">${stuCerts.length === 0 ? "Chưa có hình ảnh giấy chứng nhận nào cho sinh viên này." : "Không có hình ảnh nào trong thư mục đang chọn."}</p>`
+                    : displayStuCerts
+                        .map((c) => {
+                          const idx = stuCerts.indexOf(c);
+                          return `
+                        <div class="cert-card">
+                          <img src="${c.dataUrl}" alt="${escapeHtml(c.name)}" data-idx="${idx}" class="cert-preview-img" loading="lazy" decoding="async" />
+                          <div class="cert-card-footer">
+                            <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(c.name)}</span>
+                            <button type="button" class="btn-excel btn-excel-danger btn-del-cert" data-idx="${idx}" style="padding:2px 7px; font-size:11px;">Xóa</button>
+                          </div>
+                        </div>
+                      `;
+                        })
+                        .join("")
+                }
+              </div>
+            </div>
+          `
+              : ""
+          }
+
+          <div class="excel-table-wrap">
+            <table class="excel-table">
+              <thead>
+                <tr class="col-letters">
+                  ${lookupDeleteMode ? "<th>Chọn</th>" : ""}
+                  <th></th>
+                  <th>A</th>
+                  <th>B</th>
+                  <th>C</th>
+                  <th>D</th>
+                  <th>E</th>
+                  <th>F</th>
+                </tr>
+                <tr class="col-headers">
+                  ${lookupDeleteMode ? `<th style="width:44px; text-align:center;">☑</th>` : ""}
+                  <th>#</th>
+                  <th>MSSV</th>
+                  <th>Họ và tên</th>
+                  <th>Lớp</th>
+                  <th>Ngày sinh</th>
+                  <th>Giấy chứng nhận</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  filtered.length === 0
+                    ? `<tr><td colspan="${lookupDeleteMode ? 8 : 7}" style="text-align:center; padding:24px; color:var(--text-muted);">Không có tài khoản sinh viên nào phù hợp.</td></tr>`
+                    : filtered
+                        .slice(0, 300)
+                        .map((s, idx) => {
+                          const cnt = (certs[s.mssv] || []).length;
+                          const isSelected = foundStu && foundStu.mssv === s.mssv;
+                          const isChecked = selectedLookupMssvs.has(s.mssv);
+                          return `
+                            <tr style="${isSelected ? "background:var(--excel-green-light);" : ""}">
+                              ${
+                                lookupDeleteMode
+                                  ? `<td style="text-align:center;"><input type="checkbox" class="lookup-select-cb" data-mssv="${escapeHtml(s.mssv)}" ${isChecked ? "checked" : ""} /></td>`
+                                  : ""
+                              }
+                              <td class="row-num-cell">${idx + 1}</td>
+                              <td><strong>${escapeHtml(s.mssv)}</strong></td>
+                              <td>${escapeHtml(s.name)}</td>
+                              <td>${escapeHtml(s.lop || "-")}</td>
+                              <td>${escapeHtml(s.dob || "-")}</td>
+                              <td>
+                                <span class="status-pill ${cnt > 0 ? "status-ok" : "status-pending"}">
+                                  ${cnt} hình ảnh
+                                </span>
+                              </td>
+                              <td>
+                                <button type="button" class="btn-excel btn-excel-primary btn-select-lookup-stu" data-mssv="${escapeHtml(s.mssv)}" style="padding:4px 10px; font-size:12px;">
+                                  📤 Upload / Chi tiết
+                                </button>
+                              </td>
+                            </tr>
+                          `;
+                        })
+                        .join("")
+                }
+              </tbody>
+            </table>
+          </div>
+          ${
+            filtered.length > 300
+              ? `<p style="margin-top:8px; font-size:12px; color:var(--text-muted);">Đang hiển thị 300/${filtered.length} tài khoản đầu tiên. Hãy nhập từ khóa ở ô tìm kiếm để lọc nhanh.</p>`
+              : ""
+          }
+        `;
+
+        const inp = document.getElementById("admin-lookup-input");
+        const btn = document.getElementById("btn-admin-lookup");
+        const msg = document.getElementById("admin-lookup-msg");
+
+        function doLookup() {
+          lookupStatusBanner = null;
+          lookupFilter = inp.value;
+          const qVal = normalizeText(inp.value);
+          if (qVal) {
+            const exact =
+              students.find((s) => s.mssv.trim() === inp.value.trim()) ||
+              students.find((s) => normalizeText(s.name) === qVal);
+            if (exact) {
+              lookupResultMssv = exact.mssv;
+            } else if (filtered.length === 0) {
+              msg.textContent = "Không tìm thấy sinh viên phù hợp!";
+              return;
+            }
+          }
+          renderAdminLookup(ws);
+        }
+
+        inp.addEventListener("input", (e) => {
+          lookupFilter = e.target.value;
+          renderAdminLookup(ws);
+          const reInp = document.getElementById("admin-lookup-input");
+          reInp.focus();
+          reInp.setSelectionRange(reInp.value.length, reInp.value.length);
+        });
+
+        btn.addEventListener("click", doLookup);
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") doLookup();
+        });
+
+        const btnClearFilter = document.getElementById("btn-clear-lookup-filter");
+        if (btnClearFilter) {
+          btnClearFilter.addEventListener("click", () => {
+            lookupFilter = "";
+            renderAdminLookup(ws);
+          });
+        }
+
+        const btnBatchOcr = document.getElementById("btn-batch-ocr");
+        if (btnBatchOcr && currentUser?.role === "admin") {
+          btnBatchOcr.addEventListener("click", () => {
+            if (window.OcrBatchUpload) {
+              window.OcrBatchUpload.openBatchOcrModal(null, () => {
+                renderAdminLookup(ws);
+              });
+            }
+          });
+        }
+
+        const btnCloseSelected = document.getElementById("btn-close-selected-stu");
+        if (btnCloseSelected) {
+          btnCloseSelected.addEventListener("click", () => {
+            lookupResultMssv = null;
+            renderAdminLookup(ws);
+          });
+        }
+
+        ws.querySelectorAll(".btn-select-lookup-stu").forEach((selBtn) => {
+          selBtn.addEventListener("click", () => {
+            lookupResultMssv = selBtn.dataset.mssv;
+            studentCertFolderFilter = "all";
+            lookupStatusBanner = null;
+            renderAdminLookup(ws);
+            ws.scrollTo({ top: 0, behavior: "smooth" });
+          });
+        });
+
+        const btnToggleLookupDel = document.getElementById("btn-toggle-lookup-delete");
+        if (btnToggleLookupDel) {
+          btnToggleLookupDel.addEventListener("click", () => {
+            lookupDeleteMode = !lookupDeleteMode;
+            if (!lookupDeleteMode) selectedLookupMssvs.clear();
+            renderAdminLookup(ws);
+          });
+        }
+
+        const btnCancelLookupDel = document.getElementById("btn-cancel-lookup-delete");
+        if (btnCancelLookupDel) {
+          btnCancelLookupDel.addEventListener("click", () => {
+            lookupDeleteMode = false;
+            selectedLookupMssvs.clear();
+            renderAdminLookup(ws);
+          });
+        }
+
+        ws.querySelectorAll(".lookup-select-cb").forEach((cb) => {
+          cb.addEventListener("change", (e) => {
+            const m = e.target.dataset.mssv;
+            if (e.target.checked) selectedLookupMssvs.add(m);
+            else selectedLookupMssvs.delete(m);
+            const confirmBtn = document.getElementById("btn-confirm-lookup-delete");
+            if (confirmBtn) {
+              confirmBtn.textContent = `✔ Xác nhận xóa (${selectedLookupMssvs.size})`;
+              confirmBtn.disabled = selectedLookupMssvs.size === 0;
+            }
+          });
+        });
+
+        const btnConfirmLookupDel = document.getElementById("btn-confirm-lookup-delete");
+        if (btnConfirmLookupDel) {
+          btnConfirmLookupDel.addEventListener("click", async () => {
+            if (selectedLookupMssvs.size === 0) return;
+            const count = selectedLookupMssvs.size;
+            try {
+              await window.SupabaseService.deleteStudentsByMssvs(selectedLookupMssvs);
+              if (lookupResultMssv && selectedLookupMssvs.has(lookupResultMssv)) {
+                lookupResultMssv = null;
+              }
+              lookupDeleteMode = false;
+              selectedLookupMssvs.clear();
+              lookupStatusBanner = {
+                type: "info",
+                html: `<span>🗑️ Đã xóa <strong>${count}</strong> tài khoản sinh viên đã chọn.</span>`
+              };
+            } catch (err) {
+              lookupStatusBanner = {
+                type: "error",
+                html: `<span>❌ Lỗi xóa tài khoản: ${escapeHtml(err.message)}</span>`
+              };
+            }
+            renderAdminLookup(ws);
+          });
+        }
+
+        const btnDeleteAll = document.getElementById("btn-delete-all-accounts");
+        if (btnDeleteAll) {
+          btnDeleteAll.addEventListener("click", () => {
+            openModal(
+              "Xác nhận xóa tất cả tài khoản",
+              `
+              <p style="font-size:14px; margin-bottom:16px;">
+                Bạn có chắc chắn muốn xóa toàn bộ <strong>${students.length}</strong> tài khoản sinh viên hiện có không?
+              </p>
+              <div class="toolbar-row" style="justify-content:flex-end;">
+                <button id="modal-cancel-del-all" class="btn-excel btn-excel-secondary" type="button">Hủy</button>
+                <button id="modal-confirm-del-all" class="btn-excel btn-excel-danger" type="button">✔ Xác nhận xóa tất cả</button>
+              </div>
+              `
+            );
+            document.getElementById("modal-cancel-del-all").addEventListener("click", () => {
+              appModal.classList.add("hidden");
+            });
+            document.getElementById("modal-confirm-del-all").addEventListener("click", async () => {
+              try {
+                await window.SupabaseService.deleteAllStudents();
+                lookupResultMssv = null;
+                lookupStatusBanner = {
+                  type: "info",
+                  html: `<span>🗑️ Đã xóa tất cả tài khoản sinh viên khỏi hệ thống.</span>`
+                };
+              } catch (err) {
+                lookupStatusBanner = {
+                  type: "error",
+                  html: `<span>❌ Lỗi xóa tất cả: ${escapeHtml(err.message)}</span>`
+                };
+              }
+              appModal.classList.add("hidden");
+              renderAdminLookup(ws);
+            });
+          });
+        }
+
+        const btnEditOne = document.getElementById("btn-edit-one-account");
+        if (btnEditOne && foundStu) {
+          btnEditOne.addEventListener("click", () => {
+            openModal(
+              `Sửa thông tin sinh viên (${foundStu.mssv})`,
+              `
+              <div style="display:flex; flex-direction:column; gap:10px;">
+                <label style="font-size:13px; font-weight:600;">Họ và tên</label>
+                <input id="edit-stu-name" class="excel-input" type="text" value="${escapeHtml(foundStu.name)}" />
+                <label style="font-size:13px; font-weight:600;">Lớp</label>
+                <input id="edit-stu-lop" class="excel-input" type="text" value="${escapeHtml(foundStu.lop || "")}" />
+                <label style="font-size:13px; font-weight:600;">Ngày sinh</label>
+                <input id="edit-stu-dob" class="excel-input" type="text" value="${escapeHtml(foundStu.dob || "")}" placeholder="dd/mm/yyyy" />
+                <div id="edit-stu-msg" style="font-size:13px; color:var(--danger); font-weight:600;"></div>
+                <div class="toolbar-row" style="justify-content:flex-end; margin-top:6px;">
+                  <button id="modal-cancel-edit-one" class="btn-excel btn-excel-secondary" type="button">Hủy</button>
+                  <button id="modal-save-edit-one" class="btn-excel btn-excel-primary" type="button">💾 Lưu thay đổi</button>
+                </div>
+              </div>
+              `
+            );
+            document.getElementById("modal-cancel-edit-one").addEventListener("click", () => {
+              appModal.classList.add("hidden");
+            });
+            document.getElementById("modal-save-edit-one").addEventListener("click", async () => {
+              const newName = document.getElementById("edit-stu-name").value.trim();
+              const newLop = document.getElementById("edit-stu-lop").value.trim();
+              const newDob = document.getElementById("edit-stu-dob").value.trim();
+              const msgEl = document.getElementById("edit-stu-msg");
+              if (!newName) {
+                msgEl.textContent = "Họ và tên không được để trống.";
+                return;
+              }
+              try {
+                await window.SupabaseService.updateStudent(foundStu.mssv, {
+                  name: newName,
+                  lop: newLop,
+                  dob: newDob
+                });
+                lookupStatusBanner = {
+                  type: "success",
+                  html: `<span>✅ Đã cập nhật thông tin sinh viên <strong>${escapeHtml(newName)}</strong> (${escapeHtml(foundStu.mssv)}).</span>`
+                };
+                appModal.classList.add("hidden");
+                renderAdminLookup(ws);
+              } catch (err) {
+                msgEl.textContent = "❌ " + err.message;
+              }
+            });
+          });
+        }
+
+        const btnDeleteOne = document.getElementById("btn-delete-one-account");
+        if (btnDeleteOne && foundStu) {
+          btnDeleteOne.addEventListener("click", () => {
+            openModal(
+              "Xác nhận xóa tài khoản",
+              `
+              <p style="font-size:14px; margin-bottom:16px;">
+                Bạn có chắc chắn muốn xóa tài khoản sinh viên <strong>${escapeHtml(foundStu.name)}</strong> (MSSV: <strong>${escapeHtml(foundStu.mssv)}</strong>)?
+              </p>
+              <div class="toolbar-row" style="justify-content:flex-end;">
+                <button id="modal-cancel-del-one" class="btn-excel btn-excel-secondary" type="button">Hủy</button>
+                <button id="modal-confirm-del-one" class="btn-excel btn-excel-danger" type="button">✔ Xác nhận xóa</button>
+              </div>
+              `
+            );
+            document.getElementById("modal-cancel-del-one").addEventListener("click", () => {
+              appModal.classList.add("hidden");
+            });
+            document.getElementById("modal-confirm-del-one").addEventListener("click", async () => {
+              try {
+                await window.SupabaseService.deleteStudentsByMssvs([foundStu.mssv]);
+                lookupResultMssv = null;
+                lookupStatusBanner = {
+                  type: "info",
+                  html: `<span>🗑️ Đã xóa tài khoản <strong>${escapeHtml(foundStu.name)}</strong> (${escapeHtml(foundStu.mssv)}).</span>`
+                };
+              } catch (err) {
+                lookupStatusBanner = {
+                  type: "error",
+                  html: `<span>❌ Lỗi xóa tài khoản: ${escapeHtml(err.message)}</span>`
+                };
+              }
+              appModal.classList.add("hidden");
+              renderAdminLookup(ws);
+            });
+          });
+        }
+
+        const fileInput = document.getElementById("cert-file-input");
+        if (fileInput && foundStu) {
+          fileInput.addEventListener("change", async (e) => {
+            const files = Array.from(e.target.files || []);
+            if (files.length === 0) return;
+            try {
+              const folder = resolveFolderLabel(document.getElementById("cert-upload-folder")?.value || selectedUploadFolder);
+              const now = formatUploadTimestampWithFolder(formatDateTimeNow().full, folder);
+              await window.SupabaseService.uploadCertificates(foundStu.mssv, files, now);
+              lookupStatusBanner = {
+                type: "success",
+                html: `<span>✅ Đã tải lên Supabase Storage và lưu <strong>${files.length}</strong> hình ảnh giấy chứng nhận cho <strong>${escapeHtml(foundStu.name)}</strong> (${escapeHtml(foundStu.mssv)}) vào thư mục <strong>${escapeHtml(folder)}</strong>.</span>`
+              };
+              renderAdminLookup(ws);
+            } catch (err) {
+              lookupStatusBanner = {
+                type: "error",
+                html: `<span>❌ Không thể tải lên hình ảnh: ${escapeHtml(err.message)}</span>`
+              };
+              renderAdminLookup(ws);
+            }
+          });
+        }
+
+        ws.querySelectorAll("[data-student-cert-folder]").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            studentCertFolderFilter = chip.dataset.studentCertFolder;
+            renderAdminLookup(ws);
+          });
+        });
+
+        ws.querySelectorAll(".btn-del-cert").forEach((delBtn) => {
+          delBtn.addEventListener("click", async () => {
+            const idx = Number(delBtn.dataset.idx);
+            const targetCert = stuCerts[idx];
+            if (!targetCert) return;
+            try {
+              await window.SupabaseService.deleteCertificate(targetCert);
+              renderAdminLookup(ws);
+            } catch (err) {
+              alert("Lỗi xóa giấy chứng nhận: " + err.message);
+            }
+          });
+        });
+
+        ws.querySelectorAll(".cert-preview-img").forEach((imgEl) => {
+          imgEl.addEventListener("click", () => {
+            const c = stuCerts[Number(imgEl.dataset.idx)];
+            if (c) openCertImageModal(c);
+          });
+        });
+
+        document.getElementById("btn-toggle-cert-cleanup")?.addEventListener("click", () => {
+          certCleanupOpen = !certCleanupOpen;
+          renderAdminLookup(ws);
+        });
+
+        bindCertCleanupEvents(ws);
+      }
+
+      function readFileAsDataUrl(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      }
+
+      async function compressImageToDataUrl(file, maxDim = 1280, quality = 0.82) {
+        const rawDataUrl = await readFileAsDataUrl(file);
+        if (!file.type.startsWith("image/") || file.size <= 180 * 1024) {
+          return rawDataUrl;
+        }
+        return new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL("image/jpeg", quality));
+          };
+          img.onerror = () => resolve(rawDataUrl);
+          img.src = rawDataUrl;
+        });
+      }
+
+      function downloadDataUrl(dataUrl, filename) {
+        try {
+          const parts = dataUrl.split(",");
+          const mimeMatch = parts[0].match(/:(.*?);/);
+          const mime = mimeMatch ? mimeMatch[1] : "image/png";
+          const bstr = atob(parts[1]);
+          let n = bstr.length;
+          const u8arr = new Uint8Array(n);
+          while (n--) {
+            u8arr[n] = bstr.charCodeAt(n);
+          }
+          const blob = new Blob([u8arr], { type: mime });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename || "giay_chung_nhan.png";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (e) {
+          const a = document.createElement("a");
+          a.href = dataUrl;
+          a.download = filename || "giay_chung_nhan.png";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+      }
+
+      // === 5. TẠO TÀI KHOẢN LƯU TRỮ (ADMIN UPLOAD FILE HỌ TÊN & MSSV) ===
+      let accountSearchFilter = "";
+      let accountStatusBanner = null;
+      const selectedAccountMssvs = new Set();
+
+      function renderAdminAccounts(ws) {
+        updateFormulaBar();
+        const students = getStudents();
+        const aq = normalizeText(accountSearchFilter);
+        const filteredStudents = students.filter((s) => {
+          if (!aq) return true;
+          return (
+            normalizeText(s.name).includes(aq) ||
+            normalizeText(s.mssv).includes(aq) ||
+            normalizeText(s.lop).includes(aq)
+          );
+        });
+        const displayStudents = filteredStudents.slice(0, 150);
+
+        ws.innerHTML = `
+          <div class="panel-header">
+            <h2 class="panel-title">👥 Tạo Tài Khoản Lưu Trữ (${students.length} tài khoản)</h2>
+          </div>
+
+          ${
+            accountStatusBanner
+              ? `<div class="checkin-result-banner banner-${accountStatusBanner.type}" style="margin-bottom:10px;">${accountStatusBanner.html}</div>`
+              : ""
+          }
+
+          <div class="excel-card">
+            <h3 style="font-size:15px; color:var(--excel-green-dark); margin-bottom:8px;">
+              1. Upload file danh sách (Excel .xlsx/.xls hoặc .csv) có cột <strong>Họ và tên</strong> và <strong>MSSV</strong>
+            </h3>
+            <div class="toolbar-row">
+              <input id="upload-accounts-file" type="file" accept=".xlsx,.xls,.csv,.txt" class="excel-input" />
+            </div>
+            <div id="upload-accounts-status" style="margin-top:10px; font-size:13px; font-weight:600;"></div>
+          </div>
+
+          <div class="excel-card">
+            <h3 style="font-size:15px; color:var(--excel-green-dark); margin-bottom:8px;">
+              2. Hoặc thêm nhanh 1 tài khoản sinh viên
+            </h3>
+            <div class="toolbar-row">
+              <input id="new-stu-name" class="excel-input" type="text" placeholder="Họ và tên..." />
+              <input id="new-stu-mssv" class="excel-input" type="text" placeholder="MSSV (Mật khẩu)..." />
+              <input id="new-stu-lop" class="excel-input" type="text" placeholder="Lớp (tùy chọn)..." />
+              <button id="btn-add-stu" class="btn-excel btn-excel-primary" type="button">+ Thêm tài khoản</button>
+            </div>
+          </div>
+
+          <div class="excel-card">
+            <h3 style="font-size:15px; color:var(--excel-green-dark); margin-bottom:8px;">
+              3. Tra cứu tài khoản để chỉnh sửa &amp; Xóa tài khoản
+            </h3>
+            <div class="toolbar-row">
+              <input id="acc-search-input" class="excel-input" style="flex:1; min-width:220px;" type="text" value="${escapeHtml(accountSearchFilter)}" placeholder="🔍 Tìm theo Họ tên, MSSV hoặc Lớp để chỉnh sửa / xóa..." />
+              <button id="btn-delete-selected-acc" class="btn-excel btn-excel-danger" type="button" ${selectedAccountMssvs.size === 0 ? "disabled" : ""}>
+                🗑️ Xóa tài khoản đã chọn (${selectedAccountMssvs.size})
+              </button>
+            </div>
+          </div>
+
+          <div class="excel-table-wrap">
+            <table class="excel-table">
+              <thead>
+                <tr class="col-letters">
+                  <th><input id="chk-all-acc" type="checkbox" title="Chọn tất cả đang hiển thị" /></th>
+                  <th></th>
+                  <th>A</th>
+                  <th>B</th>
+                  <th>C</th>
+                  <th>D</th>
+                </tr>
+                <tr class="col-headers">
+                  <th>Chọn</th>
+                  <th>STT</th>
+                  <th>Họ và tên</th>
+                  <th>Mật khẩu (MSSV)</th>
+                  <th>Lớp</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  displayStudents.length === 0
+                    ? `<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--text-muted);">Không tìm thấy tài khoản phù hợp.</td></tr>`
+                    : displayStudents
+                        .map(
+                          (s, i) => `
+                        <tr>
+                          <td style="text-align:center;">
+                            <input type="checkbox" class="chk-acc-row" data-mssv="${escapeHtml(s.mssv)}" ${selectedAccountMssvs.has(s.mssv) ? "checked" : ""} />
+                          </td>
+                          <td class="row-num-cell">${i + 1}</td>
+                          <td>${escapeHtml(s.name)}</td>
+                          <td><strong>${escapeHtml(s.mssv)}</strong></td>
+                          <td>${escapeHtml(s.lop || "-")}</td>
+                          <td style="white-space:nowrap;">
+                            <button type="button" class="btn-excel btn-excel-secondary btn-edit-acc" data-mssv="${escapeHtml(s.mssv)}" style="padding:4px 10px; font-size:12px;">✏️ Sửa</button>
+                            <button type="button" class="btn-excel btn-excel-warning btn-reset-acc" data-mssv="${escapeHtml(s.mssv)}" style="padding:4px 10px; font-size:12px;" title="Khôi phục mật khẩu về MSSV">♻️ Khôi phục</button>
+                          </td>
+                        </tr>
+                      `
+                        )
+                        .join("")
+                }
+              </tbody>
+            </table>
+          </div>
+          ${
+            filteredStudents.length > 150
+              ? `<p style="margin-top:8px; font-size:12px; color:var(--text-muted);">Đang hiển thị 150/${filteredStudents.length} tài khoản phù hợp (hãy nhập từ khóa vào ô tra cứu để lọc chính xác).</p>`
+              : ""
+          }
+        `;
+
+        const statusEl = document.getElementById("upload-accounts-status");
+        const fileInput = document.getElementById("upload-accounts-file");
+
+        fileInput.addEventListener("change", async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          try {
+            const parsed = await parseStudentListFile(file);
+            if (parsed.length === 0) {
+              statusEl.style.color = "var(--danger)";
+              statusEl.textContent =
+                "Không đọc được cột Họ và tên / MSSV trong file. Hãy kiểm tra tiêu đề cột (ví dụ: 'Họ và tên', 'MSSV').";
+              return;
+            }
+            const existing = getStudents();
+            const map = new Map(existing.map((s) => [s.mssv, s]));
+            let added = 0;
+            const toUpsert = [];
+            parsed.forEach((item) => {
+              if (!map.has(item.mssv)) added++;
+              const merged = { ...map.get(item.mssv), ...item };
+              map.set(item.mssv, merged);
+              toUpsert.push(merged);
+            });
+            statusEl.style.color = "var(--info)";
+            statusEl.textContent = `⏳ Đang lưu ${toUpsert.length} sinh viên lên Supabase...`;
+            await window.SupabaseService.upsertStudents(toUpsert);
+            statusEl.style.color = "var(--excel-green-dark)";
+            statusEl.textContent = `✅ Đã nạp ${parsed.length} dòng từ file lên Supabase (thêm mới ${added} tài khoản sinh viên)!`;
+            renderAdminAccounts(ws);
+          } catch (err) {
+            statusEl.style.color = "var(--danger)";
+            statusEl.textContent = "Lỗi đọc/lưu file: " + err.message;
+          }
+        });
+
+        document.getElementById("btn-add-stu").addEventListener("click", async () => {
+          const name = document.getElementById("new-stu-name").value.trim();
+          const mssv = document.getElementById("new-stu-mssv").value.trim();
+          const lop = document.getElementById("new-stu-lop").value.trim();
+          if (!name || !mssv) {
+            statusEl.style.color = "var(--danger)";
+            statusEl.textContent = "Vui lòng nhập đầy đủ Họ và tên và MSSV!";
+            return;
+          }
+          try {
+            const existing = getStudents().find((s) => s.mssv === mssv);
+            await window.SupabaseService.upsertStudents([
+              { name, mssv, lop, dob: existing ? existing.dob || "" : "" }
+            ]);
+            renderAdminAccounts(ws);
+          } catch (err) {
+            statusEl.style.color = "var(--danger)";
+            statusEl.textContent = "Lỗi thêm sinh viên: " + err.message;
+          }
+        });
+
+        const accSearchInp = document.getElementById("acc-search-input");
+        if (accSearchInp) {
+          accSearchInp.addEventListener("input", (e) => {
+            accountSearchFilter = e.target.value;
+            renderAdminAccounts(ws);
+            const reInp = document.getElementById("acc-search-input");
+            if (reInp) {
+              reInp.focus();
+              reInp.setSelectionRange(reInp.value.length, reInp.value.length);
+            }
+          });
+        }
+
+        const chkAllAcc = document.getElementById("chk-all-acc");
+        if (chkAllAcc) {
+          chkAllAcc.checked =
+            displayStudents.length > 0 && displayStudents.every((s) => selectedAccountMssvs.has(s.mssv));
+          chkAllAcc.addEventListener("change", (e) => {
+            displayStudents.forEach((s) => {
+              if (e.target.checked) selectedAccountMssvs.add(s.mssv);
+              else selectedAccountMssvs.delete(s.mssv);
+            });
+            renderAdminAccounts(ws);
+          });
+        }
+
+        ws.querySelectorAll(".chk-acc-row").forEach((chk) => {
+          chk.addEventListener("change", (e) => {
+            const m = e.target.dataset.mssv;
+            if (e.target.checked) selectedAccountMssvs.add(m);
+            else selectedAccountMssvs.delete(m);
+            renderAdminAccounts(ws);
+          });
+        });
+
+        const btnDelSelected = document.getElementById("btn-delete-selected-acc");
+        if (btnDelSelected) {
+          btnDelSelected.addEventListener("click", () => {
+            const list = Array.from(selectedAccountMssvs);
+            if (list.length === 0) return;
+            openModal(
+              "🗑️ Xác nhận xóa tài khoản",
+              `
+                <div style="text-align:center; padding:8px 4px;">
+                  <p style="font-size:14.5px; margin-bottom:16px;">
+                    Bạn có chắc muốn xóa <strong>${list.length}</strong> tài khoản sinh viên đã chọn?
+                  </p>
+                  <div style="display:flex; justify-content:center; gap:12px;">
+                    <button id="modal-confirm-del-acc" type="button" class="btn-excel btn-excel-danger">Xác nhận</button>
+                    <button id="modal-cancel-del-acc" type="button" class="btn-excel btn-excel-secondary">Không</button>
+                  </div>
+                </div>
+              `
+            );
+            document.getElementById("modal-cancel-del-acc").addEventListener("click", () => {
+              appModal.classList.add("hidden");
+            });
+            document.getElementById("modal-confirm-del-acc").addEventListener("click", async () => {
+              const btn = document.getElementById("modal-confirm-del-acc");
+              btn.disabled = true;
+              btn.textContent = "Đang xóa...";
+              try {
+                await window.SupabaseService.deleteStudentsByMssvs(list);
+                selectedAccountMssvs.clear();
+                appModal.classList.add("hidden");
+                renderAdminAccounts(ws);
+              } catch (err) {
+                alert("Lỗi xóa tài khoản: " + err.message);
+                appModal.classList.add("hidden");
+              }
+            });
+          });
+        }
+
+        ws.querySelectorAll(".btn-edit-acc").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mssv = btn.dataset.mssv;
+            const stu = students.find((s) => s.mssv === mssv);
+            if (!stu) return;
+            const openEditAccountForm = (draftName, draftMssv, draftLop) => {
+              openModal(
+                `✏️ Chỉnh sửa tài khoản (${escapeHtml(stu.mssv)})`,
+                `
+                  <div style="display:flex; flex-direction:column; gap:10px;">
+                    <div>
+                      <label style="font-size:13px; font-weight:600; display:block; margin-bottom:4px;">Họ và tên</label>
+                      <input id="edit-acc-name" class="excel-input" style="width:100%;" type="text" value="${escapeHtml(draftName)}" />
+                    </div>
+                    <div>
+                      <label style="font-size:13px; font-weight:600; display:block; margin-bottom:4px;">Mật khẩu (MSSV)</label>
+                      <input id="edit-acc-mssv" class="excel-input" style="width:100%;" type="text" value="${escapeHtml(draftMssv)}" />
+                    </div>
+                    <div>
+                      <label style="font-size:13px; font-weight:600; display:block; margin-bottom:4px;">Lớp</label>
+                      <input id="edit-acc-lop" class="excel-input" style="width:100%;" type="text" value="${escapeHtml(draftLop)}" />
+                    </div>
+                    <div id="edit-acc-msg" style="font-size:13px; font-weight:600;"></div>
+                    <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                      <button id="modal-cancel-edit-acc" type="button" class="btn-excel btn-excel-secondary">Hủy</button>
+                      <button id="modal-save-edit-acc" type="button" class="btn-excel btn-excel-primary">💾 Lưu thay đổi</button>
+                    </div>
+                  </div>
+                `
+              );
+              document.getElementById("modal-cancel-edit-acc").addEventListener("click", () => {
+                appModal.classList.add("hidden");
+              });
+              document.getElementById("modal-save-edit-acc").addEventListener("click", () => {
+                const newName = document.getElementById("edit-acc-name").value.trim();
+                const newMssv = document.getElementById("edit-acc-mssv").value.trim();
+                const newLop = document.getElementById("edit-acc-lop").value.trim();
+                const msgEl = document.getElementById("edit-acc-msg");
+                if (!newName || !newMssv) {
+                  msgEl.style.color = "var(--danger)";
+                  msgEl.textContent = "Họ và tên và Mật khẩu (MSSV) không được để trống.";
+                  return;
+                }
+
+                openModal(
+                  "🔔 Xác nhận lưu thay đổi tài khoản",
+                  `
+                    <div style="text-align:center; padding:8px 4px;">
+                      <p style="font-size:14.5px; margin-bottom:10px;">
+                        Bạn có chắc chắn muốn lưu thay đổi thông tin tài khoản này không?
+                      </p>
+                      <div style="text-align:left; background:#f8fafc; border:1px solid var(--excel-border); border-radius:6px; padding:10px 12px; font-size:13px; margin-bottom:14px;">
+                        <div>• Họ và tên: <strong>${escapeHtml(newName)}</strong></div>
+                        <div>• Mật khẩu (MSSV): <strong>${escapeHtml(newMssv)}</strong></div>
+                        <div>• Lớp: <strong>${escapeHtml(newLop || "-")}</strong></div>
+                      </div>
+                      <div id="confirm-edit-acc-msg" style="font-size:13px; font-weight:600; margin-bottom:10px;"></div>
+                      <div style="display:flex; justify-content:center; gap:12px;">
+                        <button id="modal-confirm-save-acc" type="button" class="btn-excel btn-excel-primary">Xác nhận</button>
+                        <button id="modal-back-edit-acc" type="button" class="btn-excel btn-excel-secondary">Không</button>
+                      </div>
+                    </div>
+                  `
+                );
+
+                document.getElementById("modal-back-edit-acc").addEventListener("click", () => {
+                  openEditAccountForm(newName, newMssv, newLop);
+                });
+
+                document.getElementById("modal-confirm-save-acc").addEventListener("click", async () => {
+                  const confirmBtn = document.getElementById("modal-confirm-save-acc");
+                  const cMsg = document.getElementById("confirm-edit-acc-msg");
+                  confirmBtn.disabled = true;
+                  confirmBtn.textContent = "Đang lưu...";
+                  try {
+                    await window.SupabaseService.updateStudent(stu.mssv, {
+                      name: newName,
+                      mssv: newMssv,
+                      lop: newLop,
+                      dob: stu.dob || ""
+                    });
+                    appModal.classList.add("hidden");
+                    renderAdminAccounts(ws);
+                  } catch (err) {
+                    confirmBtn.disabled = false;
+                    confirmBtn.textContent = "Xác nhận";
+                    cMsg.style.color = "var(--danger)";
+                    cMsg.textContent = "❌ " + err.message;
+                  }
+                });
+              });
+            };
+
+            openEditAccountForm(stu.name, stu.mssv, stu.lop || "");
+          });
+        });
+
+        ws.querySelectorAll(".btn-reset-acc").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mssv = btn.dataset.mssv;
+            const stu = students.find((s) => s.mssv === mssv);
+            if (!stu) return;
+            openModal(
+              "♻️ Khôi phục mật khẩu",
+              `
+                <div style="padding:4px;">
+                  <p style="font-size:14.5px; margin-bottom:10px;">
+                    Khôi phục mật khẩu của <strong>${escapeHtml(stu.name)}</strong> (${escapeHtml(stu.mssv)}) về mật khẩu gốc là <strong>MSSV</strong>?
+                  </p>
+                  <p style="font-size:12.5px; color:var(--text-muted); margin-bottom:14px;">
+                    Sinh viên sẽ phải đổi mật khẩu sau khi đăng nhập lại. Các phiên đăng nhập cũ sẽ bị thu hồi.
+                  </p>
+                  <div id="reset-acc-msg" style="font-size:13px; font-weight:600; color:var(--danger); margin-bottom:10px;"></div>
+                  <div style="display:flex; justify-content:flex-end; gap:10px;">
+                    <button id="modal-cancel-reset-acc" type="button" class="btn-excel btn-excel-secondary">Hủy</button>
+                    <button id="modal-confirm-reset-acc" type="button" class="btn-excel btn-excel-warning">♻️ Khôi phục</button>
+                  </div>
+                </div>
+              `
+            );
+            document.getElementById("modal-cancel-reset-acc").addEventListener("click", () => {
+              appModal.classList.add("hidden");
+            });
+            document.getElementById("modal-confirm-reset-acc").addEventListener("click", async () => {
+              const cBtn = document.getElementById("modal-confirm-reset-acc");
+              const msgEl = document.getElementById("reset-acc-msg");
+              cBtn.disabled = true;
+              cBtn.textContent = "Đang khôi phục...";
+              try {
+                await window.SupabaseService.resetStudentPassword(mssv);
+                accountStatusBanner = {
+                  type: "info",
+                  html: `♻️ Đã khôi phục mật khẩu của <strong>${escapeHtml(stu.name)}</strong> (${escapeHtml(stu.mssv)}) về MSSV.`
+                };
+                appModal.classList.add("hidden");
+                renderAdminAccounts(ws);
+              } catch (err) {
+                cBtn.disabled = false;
+                cBtn.textContent = "♻️ Khôi phục";
+                msgEl.textContent = "❌ " + err.message;
+              }
+            });
+          });
+        });
+
+        ws.querySelectorAll(".btn-del-acc").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const mssv = btn.dataset.mssv;
+            const stu = students.find((s) => s.mssv === mssv);
+            if (!stu) return;
+            openModal(
+              "🗑️ Xác nhận xóa tài khoản",
+              `
+                <div style="text-align:center; padding:8px 4px;">
+                  <p style="font-size:14.5px; margin-bottom:16px;">
+                    Bạn có chắc muốn xóa tài khoản <strong>${escapeHtml(stu.name)}</strong> (${escapeHtml(stu.mssv)})?
+                  </p>
+                  <div style="display:flex; justify-content:center; gap:12px;">
+                    <button id="modal-confirm-del-one" type="button" class="btn-excel btn-excel-danger">Xác nhận</button>
+                    <button id="modal-cancel-del-one" type="button" class="btn-excel btn-excel-secondary">Không</button>
+                  </div>
+                </div>
+              `
+            );
+            document.getElementById("modal-cancel-del-one").addEventListener("click", () => {
+              appModal.classList.add("hidden");
+            });
+            document.getElementById("modal-confirm-del-one").addEventListener("click", async () => {
+              const cBtn = document.getElementById("modal-confirm-del-one");
+              cBtn.disabled = true;
+              cBtn.textContent = "Đang xóa...";
+              try {
+                await window.SupabaseService.deleteStudentsByMssvs([mssv]);
+                selectedAccountMssvs.delete(mssv);
+                appModal.classList.add("hidden");
+                renderAdminAccounts(ws);
+              } catch (err) {
+                alert("Lỗi xóa tài khoản: " + err.message);
+                appModal.classList.add("hidden");
+              }
+            });
+          });
+        });
+      }
+
+      async function parseStudentListFile(file) {
+        const ext = file.name.split(".").pop().toLowerCase();
+        let rows = [];
+
+        if (ext === "csv" || ext === "txt") {
+          const text = await file.text();
+          rows = text
+            .split(/\r?\n/)
+            .filter((line) => line.trim())
+            .map((line) => line.split(/[,;\t]/).map((c) => c.replace(/^"|"$/g, "").trim()));
+        } else {
+          if (typeof XLSX === "undefined") {
+            throw new Error("Không có thư viện đọc .xlsx (hãy thử lưu file dạng .csv UTF-8 hoặc kết nối mạng).");
+          }
+          const buf = await file.arrayBuffer();
+          const wb = XLSX.read(buf, { type: "array" });
+          const firstSheet = wb.Sheets[wb.SheetNames[0]];
+          rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: "" });
+        }
+
+        if (rows.length === 0) return [];
+
+        // Tìm dòng tiêu đề có chứa Họ tên và MSSV
+        let headerIdx = 0;
+        let nameCol = -1;
+        let mssvCol = -1;
+        let lopCol = -1;
+
+        for (let r = 0; r < Math.min(rows.length, 10); r++) {
+          const cols = rows[r].map((c) => normalizeText(c));
+          const nIdx = cols.findIndex((c) => c.includes("ho") && c.includes("ten"));
+          const mIdx = cols.findIndex((c) => c.includes("mssv") || c.includes("ma sv") || c.includes("ma sinh vien"));
+          if (nIdx >= 0 && mIdx >= 0) {
+            headerIdx = r;
+            nameCol = nIdx;
+            mssvCol = mIdx;
+            lopCol = cols.findIndex((c) => c === "lop" || c.includes("lop"));
+            break;
+          }
+        }
+
+        // Nếu không có tiêu đề chuẩn, mặc định cột 0 = Họ tên, cột 1 = MSSV
+        if (nameCol < 0 || mssvCol < 0) {
+          headerIdx = 0;
+          nameCol = 0;
+          mssvCol = 1;
+        } else {
+          headerIdx += 1;
+        }
+
+        const result = [];
+        for (let i = headerIdx; i < rows.length; i++) {
+          const row = rows[i];
+          const name = String(row[nameCol] || "").trim();
+          const mssv = String(row[mssvCol] || "").trim();
+          const lop = lopCol >= 0 ? String(row[lopCol] || "").trim() : "";
+          if (name && mssv) {
+            result.push({ name, mssv, lop, dob: "" });
+          }
+        }
+        return result;
+      }
+
+      // === 6. HỖ TRỢ (ADMIN) ===
+      let supportSearchFilter = "";
+      let bulkNotifyFilter = "";
+      let bulkNotifyDraft = "";
+      const bulkSelectedMssvs = new Set();
+
+      function renderAdminSupport(ws) {
+        updateFormulaBar();
+        const chats = getChats();
+        const students = getStudents();
+        const allThreadKeys = Object.keys(chats).filter((k) => chats[k] && chats[k].length > 0);
+        const sq = normalizeText(supportSearchFilter);
+        const threadKeys = allThreadKeys.filter((mssv) => {
+          if (!sq) return true;
+          const stu = students.find((s) => s.mssv === mssv);
+          return (
+            normalizeText(mssv).includes(sq) ||
+            normalizeText(stu ? stu.name : "").includes(sq)
+          );
+        });
+        if (!selectedChatMssv || !chats[selectedChatMssv]) {
+          selectedChatMssv = threadKeys[0] || null;
+        }
+
+        const activeMsgs = selectedChatMssv ? chats[selectedChatMssv] || [] : [];
+        const activeStu = students.find((s) => s.mssv === selectedChatMssv);
+
+        ws.innerHTML = `
+          <div class="panel-header">
+            <h2 class="panel-title">💬 Hỗ Trợ Sinh Viên</h2>
+            <button id="btn-open-bulk-notify" type="button" class="btn-excel btn-excel-primary">📢 Gửi nhanh thông báo</button>
+          </div>
+
+          <div class="support-layout">
+            <div class="support-thread-list">
+              <div style="padding:8px; border-bottom:1px solid var(--excel-grid); background:#f8fafc; position:sticky; top:0;">
+                <input id="admin-support-search" class="excel-input" style="width:100%; padding:6px 10px; font-size:13px;" type="text" value="${escapeHtml(supportSearchFilter)}" placeholder="🔍 Tìm tên hoặc MSSV sinh viên..." />
+              </div>
+              ${
+                threadKeys.length === 0
+                  ? `<div style="padding:18px; font-size:13px; color:var(--text-muted);">${allThreadKeys.length === 0 ? "Chưa có tin nhắn hỗ trợ nào từ sinh viên." : "Không tìm thấy sinh viên phù hợp."}</div>`
+                  : threadKeys
+                      .map((mssv) => {
+                        const stu = students.find((s) => s.mssv === mssv);
+                        const msgs = chats[mssv];
+                        const last = msgs[msgs.length - 1];
+                        const waiting = last && last.sender === "student";
+                        return `
+                          <div class="thread-item ${selectedChatMssv === mssv ? "active" : ""}" data-mssv="${escapeHtml(mssv)}">
+                            <div style="display:flex; justify-content:space-between; align-items:center;">
+                              <strong style="font-size:13.5px;">${escapeHtml(stu ? stu.name : mssv)}</strong>
+                              ${waiting ? `<span class="menu-badge">Mới</span>` : ""}
+                            </div>
+                            <span style="font-size:12px; color:var(--text-muted);">MSSV: ${escapeHtml(mssv)}</span>
+                          </div>
+                        `;
+                      })
+                      .join("")
+              }
+            </div>
+
+            <div class="chat-box">
+              <div class="chat-header">
+                ${
+                  selectedChatMssv
+                    ? `Đang trả lời: ${escapeHtml(activeStu ? activeStu.name : "")} (${escapeHtml(selectedChatMssv)})`
+                    : "Chọn một sinh viên bên trái để trả lời"
+                }
+              </div>
+              <div id="admin-chat-messages" class="chat-messages">
+                ${
+                  activeMsgs.length === 0
+                    ? `<p style="color:var(--text-muted); font-size:13px;">Chưa có nội dung hội thoại.</p>`
+                    : activeMsgs
+                        .map((m) => {
+                          const isAdminMsg = m.sender === "admin";
+                          const isRecalled = m.text === "Đã thu hồi";
+                          return `
+                            <div class="chat-bubble-row ${isAdminMsg ? "me" : "other"}">
+                              <div class="chat-bubble ${isAdminMsg ? "me" : "other"} ${isRecalled ? "chat-bubble-recalled" : ""}">
+                                <div>${escapeHtml(m.text)}</div>
+                                <div class="chat-meta">${escapeHtml(m.senderName)} • ${escapeHtml(m.time)}</div>
+                              </div>
+                              ${
+                                isAdminMsg && !isRecalled
+                                  ? `
+                                <div class="chat-menu-wrap">
+                                  <button type="button" class="chat-menu-btn" title="Tùy chọn tin nhắn">⋮</button>
+                                  <div class="chat-menu-dropdown hidden">
+                                    <button type="button" class="chat-menu-item btn-recall-msg" data-id="${escapeHtml(m.id)}">Thu hồi tin nhắn</button>
+                                  </div>
+                                </div>
+                              `
+                                  : ""
+                              }
+                            </div>
+                          `;
+                        })
+                        .join("")
+                }
+              </div>
+              <div class="chat-input-bar">
+                <input id="admin-chat-input" class="excel-input" style="flex:1;" type="text" placeholder="Nhập câu trả lời cho sinh viên..." ${selectedChatMssv ? "" : "disabled"} />
+                <button id="btn-admin-send" class="btn-excel btn-excel-primary" type="button" ${selectedChatMssv ? "" : "disabled"}>Gửi trả lời</button>
+              </div>
+            </div>
+          </div>
+        `;
+
+        const supportSearchInp = document.getElementById("admin-support-search");
+        if (supportSearchInp) {
+          supportSearchInp.addEventListener("input", (e) => {
+            supportSearchFilter = e.target.value;
+            renderAdminSupport(ws);
+            const reInp = document.getElementById("admin-support-search");
+            reInp.focus();
+            reInp.setSelectionRange(reInp.value.length, reInp.value.length);
+          });
+        }
+
+        ws.querySelectorAll(".thread-item").forEach((el) => {
+          el.addEventListener("click", () => {
+            selectedChatMssv = el.dataset.mssv;
+            renderAdminSupport(ws);
+          });
+        });
+
+        const msgBox = document.getElementById("admin-chat-messages");
+        if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+
+        const chatInput = document.getElementById("admin-chat-input");
+        const sendBtn = document.getElementById("btn-admin-send");
+        if (sendBtn && selectedChatMssv) {
+          const sendReply = async () => {
+            const text = chatInput.value.trim();
+            if (!text) return;
+            chatInput.disabled = true;
+            sendBtn.disabled = true;
+            try {
+              await window.SupabaseService.sendSupportMessage(
+                selectedChatMssv,
+                "admin",
+                `Quản trị viên (${currentUser.name})`,
+                text,
+                formatDateTimeNow().full
+              );
+              renderSidebarMenu();
+              renderAdminSupport(ws);
+            } catch (err) {
+              alert("Lỗi gửi trả lời: " + err.message);
+              chatInput.disabled = false;
+              sendBtn.disabled = false;
+            }
+          };
+          sendBtn.addEventListener("click", sendReply);
+          chatInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") sendReply();
+          });
+        }
+
+        ws.querySelectorAll(".chat-menu-btn").forEach((menuBtn) => {
+          menuBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const dropdown = menuBtn.nextElementSibling;
+            const wasHidden = dropdown.classList.contains("hidden");
+            ws.querySelectorAll(".chat-menu-dropdown").forEach((d) => d.classList.add("hidden"));
+            if (wasHidden) dropdown.classList.remove("hidden");
+          });
+        });
+
+        ws.querySelectorAll(".btn-recall-msg").forEach((recallBtn) => {
+          recallBtn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            const msgId = recallBtn.dataset.id;
+            recallBtn.disabled = true;
+            recallBtn.textContent = "Đang thu hồi...";
+            try {
+              await window.SupabaseService.recallSupportMessage(msgId, selectedChatMssv);
+              renderAdminSupport(ws);
+            } catch (err) {
+              alert("Lỗi thu hồi tin nhắn: " + err.message);
+              renderAdminSupport(ws);
+            }
+          });
+        });
+
+        const btnOpenBulk = document.getElementById("btn-open-bulk-notify");
+        if (btnOpenBulk) {
+          btnOpenBulk.addEventListener("click", () => {
+            openBulkNotifyModal(ws);
+          });
+        }
+      }
+
+      function openBulkNotifyModal(ws) {
+        const students = getStudents();
+
+        function renderBulkModalContent() {
+          const bq = normalizeText(bulkNotifyFilter);
+          const filtered = students.filter((s) => {
+            if (!bq) return true;
+            return (
+              normalizeText(s.name).includes(bq) ||
+              normalizeText(s.mssv).includes(bq) ||
+              normalizeText(s.lop).includes(bq)
+            );
+          });
+
+          openModal(
+            "📢 Gửi nhanh thông báo",
+            `
+              <div style="display:flex; flex-direction:column; gap:10px;">
+                <div class="toolbar-row">
+                  <input id="modal-bulk-search" class="excel-input" style="flex:1; min-width:200px;" type="text" value="${escapeHtml(bulkNotifyFilter)}" placeholder="🔍 Tìm theo Tên, MSSV hoặc Lớp..." />
+                  <button id="modal-bulk-select-all" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 10px; font-size:12px;">✓ Chọn lọc (${filtered.length})</button>
+                  <button id="modal-bulk-clear" type="button" class="btn-excel btn-excel-secondary" style="padding:6px 10px; font-size:12px;">Bỏ chọn (${bulkSelectedMssvs.size})</button>
+                </div>
+
+                <div class="bulk-table-scroll">
+                  <table class="excel-table">
+                    <thead>
+                      <tr class="col-headers">
+                        <th style="width:52px; text-align:center;">STT</th>
+                        <th>MSSV</th>
+                        <th>Họ và tên</th>
+                        <th>Lớp</th>
+                        <th style="width:62px; text-align:center;">Chọn</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${
+                        filtered.length === 0
+                          ? `<tr><td colspan="5" style="text-align:center; padding:16px; color:var(--text-muted);">Không tìm thấy sinh viên phù hợp.</td></tr>`
+                          : filtered
+                              .slice(0, 200)
+                              .map(
+                                (s, idx) => `
+                              <tr>
+                                <td class="row-num-cell">${idx + 1}</td>
+                                <td><strong>${escapeHtml(s.mssv)}</strong></td>
+                                <td>${escapeHtml(s.name)}</td>
+                                <td>${escapeHtml(s.lop || "-")}</td>
+                                <td style="text-align:center;">
+                                  <input type="checkbox" class="chk-modal-bulk-stu" data-mssv="${escapeHtml(s.mssv)}" ${bulkSelectedMssvs.has(s.mssv) ? "checked" : ""} />
+                                </td>
+                              </tr>
+                            `
+                              )
+                              .join("")
+                      }
+                    </tbody>
+                  </table>
+                </div>
+                ${
+                  filtered.length > 200
+                    ? `<div style="font-size:11.5px; color:var(--text-muted);">Đang hiển thị 200/${filtered.length} sinh viên đầu tiên. Hãy nhập từ khóa để lọc chính xác.</div>`
+                    : ""
+                }
+
+                <div class="toolbar-row">
+                  <input id="modal-bulk-text" class="excel-input" style="flex:1; min-width:220px;" type="text" value="${escapeHtml(bulkNotifyDraft)}" placeholder="Nhập nội dung thông báo gửi đến các tài khoản đã chọn..." />
+                  <button id="modal-bulk-send" type="button" class="btn-excel btn-excel-primary" ${bulkSelectedMssvs.size === 0 ? "disabled" : ""}>
+                    📢 Gửi thông báo (${bulkSelectedMssvs.size})
+                  </button>
+                </div>
+                <div id="modal-bulk-status" style="font-size:13px; font-weight:600;"></div>
+              </div>
+            `
+          );
+
+          const searchInp = document.getElementById("modal-bulk-search");
+          if (searchInp) {
+            searchInp.addEventListener("input", (e) => {
+              bulkNotifyFilter = e.target.value;
+              renderBulkModalContent();
+              const reInp = document.getElementById("modal-bulk-search");
+              if (reInp) {
+                reInp.focus();
+                reInp.setSelectionRange(reInp.value.length, reInp.value.length);
+              }
+            });
+          }
+
+          const textInp = document.getElementById("modal-bulk-text");
+          if (textInp) {
+            textInp.addEventListener("input", (e) => {
+              bulkNotifyDraft = e.target.value;
+            });
+          }
+
+          modalContent.querySelectorAll(".chk-modal-bulk-stu").forEach((chk) => {
+            chk.addEventListener("change", (e) => {
+              const m = e.target.dataset.mssv;
+              if (e.target.checked) bulkSelectedMssvs.add(m);
+              else bulkSelectedMssvs.delete(m);
+              renderBulkModalContent();
+            });
+          });
+
+          document.getElementById("modal-bulk-select-all")?.addEventListener("click", () => {
+            filtered.forEach((s) => bulkSelectedMssvs.add(s.mssv));
+            renderBulkModalContent();
+          });
+
+          document.getElementById("modal-bulk-clear")?.addEventListener("click", () => {
+            bulkSelectedMssvs.clear();
+            renderBulkModalContent();
+          });
+
+          const sendBtn = document.getElementById("modal-bulk-send");
+          sendBtn?.addEventListener("click", async () => {
+            const text = (document.getElementById("modal-bulk-text")?.value || "").trim();
+            const statusEl = document.getElementById("modal-bulk-status");
+            if (!text) {
+              statusEl.style.color = "var(--danger)";
+              statusEl.textContent = "⚠️ Vui lòng nhập nội dung thông báo trước khi gửi!";
+              return;
+            }
+            if (bulkSelectedMssvs.size === 0) {
+              statusEl.style.color = "var(--danger)";
+              statusEl.textContent = "⚠️ Vui lòng chọn ít nhất 1 tài khoản sinh viên!";
+              return;
+            }
+            sendBtn.disabled = true;
+            sendBtn.textContent = "⏳ Đang gửi...";
+            try {
+              const sentCount = await window.SupabaseService.sendBulkSupportMessages(
+                Array.from(bulkSelectedMssvs),
+                `Quản trị viên (${currentUser.name})`,
+                text,
+                formatDateTimeNow().full
+              );
+              bulkNotifyDraft = "";
+              bulkSelectedMssvs.clear();
+              renderSidebarMenu();
+              renderAdminSupport(ws);
+              renderBulkModalContent();
+              const postStatus = document.getElementById("modal-bulk-status");
+              if (postStatus) {
+                postStatus.style.color = "var(--excel-green-dark)";
+                postStatus.textContent = `✅ Đã gửi thông báo thành công tới ${sentCount} tài khoản sinh viên!`;
+              }
+            } catch (err) {
+              if (statusEl) {
+                statusEl.style.color = "var(--danger)";
+                statusEl.textContent = "❌ " + err.message;
+              }
+              sendBtn.disabled = false;
+              sendBtn.textContent = `📢 Gửi thông báo (${bulkSelectedMssvs.size})`;
+            }
+          });
+        }
+
+        renderBulkModalContent();
+      }
+
+      // === GIAO DIỆN SINH VIÊN ===
+      // 1. Trang chủ Sinh viên: Xin chào, "Họ và tên." + Biểu tượng Tra cứu ở giữa dưới chữ
+      function renderStudentHome(ws) {
+        updateFormulaBar("A1", `=XIN_CHAO("${currentUser.name}")`);
+        ws.innerHTML = `
+          <div class="student-welcome-box">
+            <div class="student-welcome-text">
+              Xin chào, ${escapeHtml(currentUser.name)}
+            </div>
+            <button id="btn-student-home-lookup" class="student-search-shortcut" type="button">
+              <span class="student-search-icon">🔍</span>
+              <span>Tra cứu</span>
+            </button>
+          </div>
+        `;
+        document.getElementById("btn-student-home-lookup").addEventListener("click", () => {
+          switchTab("lookup");
+        });
+      }
+
+      // 2. Tra cứu Sinh viên: Họ và tên, MSSV, Giấy chứng nhận (nhấn vào hiện hình ảnh đã upload)
+      function renderStudentLookup(ws) {
+        updateFormulaBar("B2", `=TRA_CUU("${currentUser.name}", "${currentUser.mssv}")`);
+        const certs = getCerts()[currentUser.mssv] || [];
+
+        ws.innerHTML = `
+          <div class="panel-header">
+            <h2 class="panel-title">🔍 Tra Cứu Thông Tin Cá Nhân</h2>
+          </div>
+
+          <div class="excel-card">
+            <div class="excel-table-wrap">
+              <table class="excel-table">
+                <thead>
+                  <tr class="col-letters">
+                    <th></th>
+                    <th>A</th>
+                    <th>B</th>
+                    <th>C</th>
+                  </tr>
+                  <tr class="col-headers">
+                    <th>#</th>
+                    <th>Họ và tên</th>
+                    <th>MSSV</th>
+                    <th>Giấy chứng nhận</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="row-num-cell">1</td>
+                    <td><strong>${escapeHtml(currentUser.name)}</strong></td>
+                    <td><strong>${escapeHtml(currentUser.mssv)}</strong></td>
+                    <td>
+                      <button id="btn-show-my-certs" type="button" class="cert-link-btn">
+                        📄 Giấy chứng nhận (${certs.length})
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            ${
+              showStudentCerts
+                ? `
+              <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--excel-border);">
+                <h3 style="font-size:15px; color:var(--excel-green-dark); margin-bottom:10px;">
+                  Hình ảnh Giấy chứng nhận của ${escapeHtml(currentUser.name)}
+                </h3>
+                <div class="cert-thumb-grid">
+                  ${
+                    certs.length === 0
+                      ? `<p style="color:var(--text-muted); font-size:13.5px; grid-column:1/-1;">Hiện chưa có hình ảnh giấy chứng nhận nào được quản trị viên tải lên.</p>`
+                      : certs
+                          .map(
+                            (c, idx) => `
+                          <div class="cert-card">
+                            <img src="${c.dataUrl}" alt="${escapeHtml(c.name)}" data-idx="${idx}" class="student-cert-img" loading="lazy" decoding="async" />
+                            <div class="cert-card-footer">
+                              <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(c.name)}</span>
+                              <button type="button" class="btn-excel btn-excel-primary btn-download-student-cert" data-idx="${idx}" style="padding:3px 9px; font-size:11.5px;">⬇ Tải về</button>
+                            </div>
+                          </div>
+                        `
+                          )
+                          .join("")
+                  }
+                </div>
+              </div>
+            `
+                : ""
+            }
+          </div>
+        `;
+
+        document.getElementById("btn-show-my-certs").addEventListener("click", () => {
+          showStudentCerts = !showStudentCerts;
+          renderStudentLookup(ws);
+        });
+
+        ws.querySelectorAll(".student-cert-img").forEach((imgEl) => {
+          imgEl.addEventListener("click", () => {
+            const c = certs[Number(imgEl.dataset.idx)];
+            if (c) openCertImageModal(c);
+          });
+        });
+
+        ws.querySelectorAll(".btn-download-student-cert").forEach((dlBtn) => {
+          dlBtn.addEventListener("click", async () => {
+            const c = certs[Number(dlBtn.dataset.idx)];
+            if (c) {
+              try {
+                await window.SupabaseService.downloadCertificateFile(c);
+              } catch (err) {
+                alert("Lỗi tải ảnh: " + err.message);
+              }
+            }
+          });
+        });
+      }
+
+      // 3. Hỗ trợ Sinh viên: Nhắn trực tiếp hỏi tài khoản quản trị viên
+      function renderStudentSupport(ws) {
+        updateFormulaBar("C3", `=HO_TRO("Nhắn trực tiếp quản trị viên ${ADMIN_DISPLAY_NAME}")`);
+        const chats = getChats();
+        const myMsgs = chats[currentUser.mssv] || [];
+
+        ws.innerHTML = `
+          <div class="panel-header">
+            <h2 class="panel-title">💬 Hỗ Trợ Trực Tuyến</h2>
+          </div>
+
+          <div class="chat-box">
+            <div class="chat-header">
+              Nhắn tin trực tiếp với Quản trị viên (${escapeHtml(ADMIN_DISPLAY_NAME)})
+            </div>
+            <div id="student-chat-messages" class="chat-messages">
+              ${
+                myMsgs.length === 0
+                  ? ""
+                  : myMsgs
+                      .map(
+                        (m) => `
+                      <div class="chat-bubble ${m.sender === "student" ? "me" : "other"} ${m.text === "Đã thu hồi" ? "chat-bubble-recalled" : ""}">
+                        <div>${escapeHtml(m.text)}</div>
+                        <div class="chat-meta">${escapeHtml(m.senderName)} • ${escapeHtml(m.time)}</div>
+                      </div>
+                    `
+                      )
+                      .join("")
+              }
+            </div>
+            <div class="chat-input-bar">
+              <input id="student-chat-input" class="excel-input" style="flex:1;" type="text" placeholder="Nhập câu hỏi gửi quản trị viên..." />
+              <button id="btn-student-send" class="btn-excel btn-excel-primary" type="button">Gửi tin nhắn</button>
+            </div>
+          </div>
+        `;
+
+        const msgBox = document.getElementById("student-chat-messages");
+        if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+
+        const inp = document.getElementById("student-chat-input");
+        const sendBtn = document.getElementById("btn-student-send");
+
+        const sendQuestion = async () => {
+          const text = inp.value.trim();
+          if (!text) return;
+          inp.disabled = true;
+          sendBtn.disabled = true;
+          try {
+            await window.SupabaseService.sendSupportMessage(
+              currentUser.mssv,
+              "student",
+              `${currentUser.name} (${currentUser.mssv})`,
+              text,
+              formatDateTimeNow().full
+            );
+            renderStudentSupport(ws);
+          } catch (err) {
+            alert("Lỗi gửi tin nhắn: " + err.message);
+            inp.disabled = false;
+            sendBtn.disabled = false;
+          }
+        };
+
+        sendBtn.addEventListener("click", sendQuestion);
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") sendQuestion();
+        });
+      }
+
+      // === MODAL TIỆN ÍCH ===
+      const appModal = document.getElementById("app-modal");
+      const modalTitle = document.getElementById("modal-title");
+      const modalContent = document.getElementById("modal-content");
+      document.getElementById("modal-close").addEventListener("click", () => {
+        appModal.classList.add("hidden");
+      });
+      appModal.addEventListener("click", (e) => {
+        if (e.target === appModal) appModal.classList.add("hidden");
+      });
+
+      function openModal(title, html) {
+        modalTitle.textContent = title;
+        modalContent.innerHTML = html;
+        appModal.classList.remove("hidden");
+      }
+
+      function openCertImageModal(cert) {
+        openModal(
+          `Giấy chứng nhận: ${cert.name}`,
+          `
+          <div style="text-align:center;">
+            <img src="${cert.dataUrl}" alt="${escapeHtml(cert.name)}" style="max-width:100%; max-height:70vh; border-radius:6px; border:1px solid var(--excel-border);" />
+            <div style="margin-top:12px;">
+              <button id="modal-btn-download-cert" type="button" class="btn-excel btn-excel-primary">⬇ Tải ảnh về</button>
+            </div>
+          </div>
+          `
+        );
+        document.getElementById("modal-btn-download-cert").addEventListener("click", async () => {
+          try {
+            await window.SupabaseService.downloadCertificateFile(cert);
+          } catch (err) {
+            alert("Lỗi tải ảnh: " + err.message);
+          }
+        });
+      }
+
+      // === MODAL SAO LƯU & MIGRATION ===
+      function openMigrationModal() {
+        openModal(
+          "🔄 Sao lưu & Migration dữ liệu lên Supabase",
+          `
+          <div style="display:flex; flex-direction:column; gap:12px; font-size:13.5px;">
+            <p style="color:var(--text-muted); margin:0;">
+              Công cụ này sẽ: (1) Sao lưu toàn bộ 6 nhóm <code>localStorage</code> thành file JSON; (2) Nhập hồ sơ sinh viên đang có trong <code>localStorage</code> (nếu có); (3) Chuyển điểm danh, lưu trữ, giấy chứng nhận (lên Storage) và tin nhắn hỗ trợ.
+            </p>
+            <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; opacity:.75;">
+              <input id="mig-include-default" type="checkbox" disabled />
+              <span>Danh sách mặc định đã được gỡ vì lý do bảo mật. Hãy nhập sinh viên bằng Excel ở trang Quản trị.</span>
+            </label>
+            <div class="toolbar-row">
+              <button id="btn-mig-backup" class="btn-excel btn-excel-secondary" type="button">⬇ 1. Tải file sao lưu localStorage (.json)</button>
+              <button id="btn-mig-run" class="btn-excel btn-excel-primary" type="button">🚀 2. Chạy Migration lên Supabase</button>
+            </div>
+            <div id="mig-progress-wrap" class="hidden" style="background:var(--excel-header-bg); padding:10px; border-radius:6px; border:1px solid var(--excel-border);">
+              <div id="mig-progress-text" style="font-weight:600; margin-bottom:6px;">Đang chuẩn bị...</div>
+              <div style="height:8px; background:#e2e8f0; border-radius:4px; overflow:hidden;">
+                <div id="mig-progress-bar" style="height:100%; width:0%; background:var(--excel-green); transition:width 0.2s;"></div>
+              </div>
+            </div>
+            <div id="mig-report" style="font-size:13px;"></div>
+          </div>
+          `
+        );
+
+        document.getElementById("btn-mig-backup").addEventListener("click", () => {
+          window.DiemdanhMigration.exportLocalBackup();
+          document.getElementById("mig-report").innerHTML =
+            `<span style="color:var(--excel-green-dark); font-weight:600;">✅ Đã tải xuống file sao lưu JSON!</span>`;
+        });
+
+        document.getElementById("btn-mig-run").addEventListener("click", async () => {
+          const btn = document.getElementById("btn-mig-run");
+          const wrap = document.getElementById("mig-progress-wrap");
+          const pText = document.getElementById("mig-progress-text");
+          const pBar = document.getElementById("mig-progress-bar");
+          const repEl = document.getElementById("mig-report");
+          const includeDef = document.getElementById("mig-include-default").checked;
+
+          btn.disabled = true;
+          wrap.classList.remove("hidden");
+          repEl.innerHTML = "";
+
+          try {
+            const report = await window.DiemdanhMigration.runMigration({
+              includeDefaultStudents: includeDef,
+              onProgress: (pct, msg) => {
+                pBar.style.width = pct + "%";
+                pText.textContent = `${pct}% — ${msg}`;
+              }
+            });
+            repEl.innerHTML = `
+              <div style="padding:10px; background:var(--excel-green-light); border:1px solid var(--excel-green); border-radius:6px;">
+                <strong>✅ Migration hoàn tất (không xóa localStorage cũ):</strong><br/>
+                • Sinh viên thêm mới: <strong>${report.studentsInserted}</strong> (đã có sẵn: ${report.studentsAlreadyInDb}, trùng trong nguồn: ${report.studentsDuplicateInSource})<br/>
+                • Điểm danh hiện tại: <strong>${report.attendanceRecordsMigrated}</strong><br/>
+                • Bản sao lưu trữ: <strong>${report.archivesMigrated}</strong><br/>
+                • Giấy chứng nhận (Storage): <strong>${report.certsMigrated}</strong> (bỏ qua đã có: ${report.certsSkipped})<br/>
+                • Tin nhắn hỗ trợ: <strong>${report.chatsMigrated}</strong>
+                ${report.errors.length ? `<br/><span style="color:var(--danger);">Lưu ý: ${escapeHtml(report.errors.join("; "))}</span>` : ""}
+              </div>
+            `;
+            renderActiveTab();
+          } catch (err) {
+            repEl.innerHTML = `<span style="color:var(--danger); font-weight:600;">❌ Lỗi Migration: ${escapeHtml(err.message)}</span>`;
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      }
+
+      // Khôi phục phiên đăng nhập Supabase khi tải lại trang
+      window.addEventListener("DOMContentLoaded", async () => {
+        const setupNotice = document.getElementById("supabase-setup-notice");
+        const btnOpenSetup = document.getElementById("btn-open-supabase-setup");
+        if (setupNotice && (!window.isSupabaseConfigured || !window.isSupabaseConfigured())) {
+          setupNotice.classList.remove("hidden");
+          if (btnOpenSetup) {
+            btnOpenSetup.addEventListener("click", () => {
+              const cfg = window.DIEMDANH_SUPABASE_CONFIG || {};
+              openModal(
+                "⚙️ Cấu hình kết nối Supabase",
+                `
+                <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
+                  <p style="color:var(--text-muted); margin:0;">
+                    Lấy tại <strong>Supabase Dashboard → Project Settings → API</strong>. Thông tin sẽ được lưu cục bộ trên trình duyệt này để kiểm thử (để chạy trên nhiều thiết bị/GitHub Pages, hãy dán vào file <code>assets/js/supabase-config.js</code>).
+                  </p>
+                  <label style="font-weight:600;">Project URL (SUPABASE_URL)</label>
+                  <input id="cfg-sb-url" class="excel-input" type="text" value="${escapeHtml(cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR_PROJECT_ID") ? cfg.SUPABASE_URL : "")}" placeholder="https://xxxxxxxxxxxx.supabase.co" />
+                  <label style="font-weight:600;">Anon / Public Key (SUPABASE_ANON_KEY)</label>
+                  <input id="cfg-sb-key" class="excel-input" type="text" value="${escapeHtml(cfg.SUPABASE_ANON_KEY && !cfg.SUPABASE_ANON_KEY.includes("YOUR_SUPABASE_ANON_KEY") ? cfg.SUPABASE_ANON_KEY : "")}" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." />
+                  <div id="cfg-sb-msg" style="font-weight:600; color:var(--danger);"></div>
+                  <div class="toolbar-row" style="justify-content:flex-end; margin-top:4px;">
+                    <button id="cfg-sb-cancel" class="btn-excel btn-excel-secondary" type="button">Đóng</button>
+                    <button id="cfg-sb-save" class="btn-excel btn-excel-primary" type="button">💾 Lưu &amp; Tải lại</button>
+                  </div>
+                </div>
+                `
+              );
+              document.getElementById("cfg-sb-cancel").addEventListener("click", () => {
+                appModal.classList.add("hidden");
+              });
+              document.getElementById("cfg-sb-save").addEventListener("click", () => {
+                const url = document.getElementById("cfg-sb-url").value.trim().replace(/\/+$/, "");
+                const key = document.getElementById("cfg-sb-key").value.trim();
+                const msgEl = document.getElementById("cfg-sb-msg");
+                if (!url.startsWith("https://") || !key) {
+                  msgEl.textContent = "Vui lòng nhập đúng Project URL (https://xxxx.supabase.co) và Publishable/Anon Key.";
+                  return;
+                }
+                if (key.startsWith("sb_secret_")) {
+                  msgEl.textContent = "⚠️ KHÔNG được dùng Secret Key (sb_secret_...) ở frontend! Hãy dùng Publishable Key (sb_publishable_...) hoặc anon public key.";
+                  return;
+                }
+                localStorage.setItem(
+                  "dd_supabase_config_override_v1",
+                  JSON.stringify({ SUPABASE_URL: url, SUPABASE_ANON_KEY: key })
+                );
+                window.location.reload();
+              });
+            });
+          }
+        }
+
+        try {
+          const restored = await window.SupabaseService.restoreSession();
+          if (restored) {
+            currentUser = restored;
+            await enterApp();
+          }
+        } catch (err) {
+          console.warn("Restore session skipped:", err);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
