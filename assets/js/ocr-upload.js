@@ -2382,7 +2382,7 @@
               }
 
               <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:2px;">
-                <input id="ocr-detail-search" type="text" class="excel-input" value="${escapeHtml(item.searchFilter)}" placeholder="Tìm tài khoản sinh viên (Tên, MSSV, Lớp)..." style="flex:1; min-width:170px; padding:5px 8px; font-size:12.5px;" />
+                <input id="ocr-detail-search" type="text" class="excel-input" name="ocr-detail-search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${escapeHtml(item.searchFilter)}" placeholder="Tìm tài khoản sinh viên (Tên, MSSV, Lớp)..." style="flex:1; min-width:170px; padding:5px 8px; font-size:12.5px;" />
                 <select id="ocr-detail-select" class="excel-input" style="flex:1; min-width:220px; padding:5px 8px; font-size:12.5px;">
                   <option value="">-- Chọn tài khoản sinh viên --</option>
                   ${optionList

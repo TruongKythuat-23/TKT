@@ -50,13 +50,13 @@
           <div class="excel-form-row">
             <label class="excel-cell-label" for="login-name">Họ và tên</label>
             <div class="excel-cell-input">
-              <input id="login-name" type="text" placeholder="Nhập họ và tên..." autocomplete="off" />
+              <input id="login-name" type="text" placeholder="Nhập họ và tên..." autocomplete="username" />
             </div>
           </div>
           <div class="excel-form-row">
             <label class="excel-cell-label" for="login-pass">Mật khẩu</label>
             <div class="excel-cell-input">
-              <input id="login-pass" type="password" placeholder="Nhập MSSV hoặc mật khẩu..." autocomplete="off" />
+              <input id="login-pass" type="password" placeholder="Nhập MSSV hoặc mật khẩu..." autocomplete="current-password" />
               <button id="btn-toggle-pass" class="toggle-pass-btn" type="button" title="Hiện/Ẩn mật khẩu">👁</button>
             </div>
           </div>
@@ -1283,6 +1283,7 @@
       const CERT_CLEANUP_PAGE_SIZE = 24;
       const CERT_SIMILARITY_THRESHOLD = 10;
       const CERT_ANALYZE_CONCURRENCY = 10;
+      const CERT_DELETE_CHUNK_SIZE = 20;
       const CERT_IMG_PLACEHOLDER =
         "data:image/svg+xml;charset=utf-8," +
         encodeURIComponent(
@@ -1339,19 +1340,6 @@
 
       function certFolderDisplay(label) {
         return /^\d{4}$/.test(String(label)) ? `Năm ${label}` : String(label);
-      }
-
-      function formatUploadTimestampWithFolder(dateText, folderLabel) {
-        const label = String(folderLabel || "").trim();
-        return label ? `${dateText} [[folder:${encodeURIComponent(label)}]]` : dateText;
-      }
-
-      function resolveFolderLabel(raw) {
-        const clean = String(raw || "").normalize("NFC").replace(/\s+/g, " ").trim();
-        const key = normalizeFolderKey(clean);
-        if (!key) return "2026";
-        const existing = getCertFolderGroups(flattenCertificateList()).find((g) => g.key === key);
-        return existing ? existing.label : clean;
       }
 
       // Gộp các nhãn trùng nhau (không tính dấu cách, không phân biệt hoa/thường).
@@ -1591,7 +1579,7 @@
             <p style="font-size:13px; margin:0; color:var(--danger); font-weight:600;">
               Có ${ids.length} hình ảnh. Hành động này không thể hoàn tác.
             </p>
-            <input id="cert-year-delete-code" class="excel-input" type="password" inputmode="numeric" autocomplete="off" placeholder="Nhập mật mã (0000)" />
+            <input id="cert-year-delete-code" class="excel-input" type="password" inputmode="numeric" name="cert-year-delete-code" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" placeholder="Nhập mật mã (0000)" readonly />
             <div id="cert-year-delete-msg" style="font-size:13px; color:var(--danger); font-weight:600;"></div>
             <div class="toolbar-row" style="justify-content:flex-end;">
               <button id="cert-year-delete-cancel" type="button" class="btn-excel btn-excel-secondary">Hủy</button>
@@ -1602,7 +1590,13 @@
         );
         const codeEl = document.getElementById("cert-year-delete-code");
         const msgEl = document.getElementById("cert-year-delete-msg");
-        codeEl?.focus();
+        if (codeEl) {
+          const unlock = () => {
+            codeEl.readOnly = false;
+          };
+          codeEl.addEventListener("focus", unlock, { once: true });
+          codeEl.addEventListener("click", unlock, { once: true });
+        }
         document.getElementById("cert-year-delete-cancel")?.addEventListener("click", () => {
           appModal.classList.add("hidden");
         });
@@ -1866,16 +1860,19 @@
         let ok = 0;
         let fail = 0;
         try {
-          for (let i = 0; i < targets.length; i++) {
-            certCleanupProgressText = `Đang xóa ${i + 1}/${targets.length} ảnh...`;
+          for (let i = 0; i < targets.length; i += CERT_DELETE_CHUNK_SIZE) {
+            const chunk = targets.slice(i, i + CERT_DELETE_CHUNK_SIZE);
+            certCleanupProgressText = `Đang xóa ${i + 1}-${i + chunk.length}/${targets.length} ảnh (${chunk.length} ảnh cùng lúc)...`;
             updateCertCleanupProgressDom();
             try {
-              await window.SupabaseService.deleteCertificate(targets[i].raw);
-              certAnalysisCache.delete(targets[i].id);
-              certCleanupSelected.delete(targets[i].id);
-              ok++;
+              const res = await window.SupabaseService.deleteCertificatesBatch(chunk.map((c) => c.raw));
+              chunk.forEach((c) => {
+                certAnalysisCache.delete(c.id);
+                certCleanupSelected.delete(c.id);
+              });
+              ok += res?.deleted || chunk.length;
             } catch (_) {
-              fail++;
+              fail += chunk.length;
             }
             await new Promise((r) => setTimeout(r, 0));
           }
@@ -1992,7 +1989,7 @@
             </div>
 
             <div class="toolbar-row" style="margin-bottom:8px;">
-              <input id="cert-cleanup-search" class="excel-input" type="text" value="${escapeHtml(certCleanupFilter)}" placeholder="Lọc theo MSSV, Họ tên, Lớp hoặc tên file..." style="min-width:260px; flex:1;" />
+              <input id="cert-cleanup-search" class="excel-input" type="text" name="cert-cleanup-filter" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${escapeHtml(certCleanupFilter)}" placeholder="Lọc theo MSSV, Họ tên, Lớp hoặc tên file..." style="min-width:260px; flex:1;" />
               <button id="cert-cleanup-select-page" type="button" class="btn-excel btn-excel-secondary">☑ Chọn trang này</button>
               <button id="cert-cleanup-clear" type="button" class="btn-excel btn-excel-secondary" ${selectedCount ? "" : "disabled"}>✖ Bỏ chọn (${selectedCount})</button>
               <button id="cert-cleanup-delete-selected" type="button" class="btn-excel btn-excel-danger" ${selectedCount ? "" : "disabled"}>🗑 Xóa ảnh đã chọn (${selectedCount})</button>
@@ -2121,7 +2118,6 @@
         document.getElementById("cert-cleanup-delete-selected")?.addEventListener("click", async () => {
           const ids = Array.from(certCleanupSelected);
           if (!ids.length) return;
-          if (!window.confirm(`Xóa ${ids.length} hình ảnh đã chọn? Hành động này không thể hoàn tác.`)) return;
           await deleteCertificatesByIds(ids);
         });
 
@@ -2262,11 +2258,6 @@
               rerender();
               return;
             }
-            if (!window.confirm(`Tìm thấy ${filteredMatches.length} giấy chứng nhận giống ảnh mẫu. Xóa tất cả ${filteredMatches.length} ảnh này? Hành động không thể hoàn tác.`)) {
-              certCleanupStatus = { type: "info", html: `Đã hủy xóa. Tìm thấy <strong>${filteredMatches.length}</strong> ảnh giống.` };
-              rerender();
-              return;
-            }
             await deleteCertificatesByIds(filteredMatches.map((c) => c.id));
           } catch (err) {
             certCleanupStatus = { type: "error", html: `❌ ${escapeHtml(err.message || err)}` };
@@ -2284,10 +2275,6 @@
         const students = getStudents();
         const certs = getCerts();
         const uploadFolderGroups = getCertFolderGroups(flattenCertificateList());
-        const selectedUploadFolder =
-          certCleanupFolder !== "all"
-            ? (uploadFolderGroups.find((g) => g.key === certCleanupFolder)?.label || "2026")
-            : (uploadFolderGroups[0]?.label || "2026");
         const foundStu = lookupResultMssv
           ? students.find((s) => s.mssv === lookupResultMssv)
           : null;
@@ -2319,7 +2306,7 @@
 
           <div class="excel-card">
             <div class="toolbar-row">
-              <input id="admin-lookup-input" class="excel-input" style="min-width:300px;" type="text" value="${escapeHtml(lookupFilter)}" placeholder="Nhập MSSV, Họ tên hoặc Lớp để lọc / tra cứu..." />
+              <input id="admin-lookup-input" class="excel-input" style="min-width:300px;" type="text" name="admin-lookup-filter" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${escapeHtml(lookupFilter)}" placeholder="Nhập MSSV, Họ tên hoặc Lớp để lọc / tra cứu..." />
               <button id="btn-admin-lookup" class="btn-excel btn-excel-primary" type="button">Tra cứu</button>
               <button id="btn-batch-ocr" class="btn-excel btn-excel-secondary" type="button" style="border-color:var(--excel-green); color:var(--excel-green-dark);">☁ UPLOAD HÀNG LOẠT</button>
               <button id="btn-toggle-cert-cleanup" class="btn-excel ${certCleanupOpen ? "btn-excel-primary" : "btn-excel-danger"}" type="button">🗑 XÓA HÌNH ẢNH</button>
@@ -2386,18 +2373,6 @@
                 </div>
                 <div class="toolbar-row">
                   <input id="cert-file-input" type="file" accept="image/*" multiple class="excel-input" />
-                  <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600;">
-                    Thư mục:
-                    <input id="cert-upload-folder" class="excel-input" list="cert-upload-folder-options" value="${escapeHtml(selectedUploadFolder)}" placeholder="Nhập" style="min-width:150px;" />
-                    <datalist id="cert-upload-folder-options">
-                      ${uploadFolderGroups
-                        .map(
-                          (g) =>
-                            `<option value="${escapeHtml(g.label)}">${escapeHtml(certFolderDisplay(g.label))} (${g.certs.length})</option>`
-                        )
-                        .join("")}
-                    </datalist>
-                  </label>
                 </div>
               </div>
 
@@ -2775,12 +2750,11 @@
             const files = Array.from(e.target.files || []);
             if (files.length === 0) return;
             try {
-              const folder = resolveFolderLabel(document.getElementById("cert-upload-folder")?.value || selectedUploadFolder);
-              const now = formatUploadTimestampWithFolder(formatDateTimeNow().full, folder);
+              const now = formatDateTimeNow().full;
               await window.SupabaseService.uploadCertificates(foundStu.mssv, files, now);
               lookupStatusBanner = {
                 type: "success",
-                html: `<span>✅ Đã tải lên Supabase Storage và lưu <strong>${files.length}</strong> hình ảnh giấy chứng nhận cho <strong>${escapeHtml(foundStu.name)}</strong> (${escapeHtml(foundStu.mssv)}) vào thư mục <strong>${escapeHtml(folder)}</strong>.</span>`
+                html: `<span>✅ Đã tải lên Supabase Storage và lưu <strong>${files.length}</strong> hình ảnh giấy chứng nhận cho <strong>${escapeHtml(foundStu.name)}</strong> (${escapeHtml(foundStu.mssv)}).</span>`
               };
               renderAdminLookup(ws);
             } catch (err) {
@@ -2956,7 +2930,7 @@
               3. Tra cứu tài khoản để chỉnh sửa &amp; Xóa tài khoản
             </h3>
             <div class="toolbar-row">
-              <input id="acc-search-input" class="excel-input" style="flex:1; min-width:220px;" type="text" value="${escapeHtml(accountSearchFilter)}" placeholder="🔍 Tìm theo Họ tên, MSSV hoặc Lớp để chỉnh sửa / xóa..." />
+              <input id="acc-search-input" class="excel-input" style="flex:1; min-width:220px;" type="text" name="account-search-filter" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${escapeHtml(accountSearchFilter)}" placeholder="🔍 Tìm theo Họ tên, MSSV hoặc Lớp để chỉnh sửa / xóa..." />
               <button id="btn-delete-selected-acc" class="btn-excel btn-excel-danger" type="button" ${selectedAccountMssvs.size === 0 ? "disabled" : ""}>
                 🗑️ Xóa tài khoản đã chọn (${selectedAccountMssvs.size})
               </button>

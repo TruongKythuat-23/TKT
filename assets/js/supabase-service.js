@@ -1070,10 +1070,43 @@
     }
 
     if (state.certs[certObj.mssv]) {
-      state.certs[certObj.mssv] = state.certs[certObj.mssv].filter((c) => c.id !== certObj.id);
+      const arr = state.certs[certObj.mssv];
+      const idx = arr.findIndex((c) => String(c.id) === String(certObj.id));
+      if (idx >= 0) arr.splice(idx, 1);
     }
     await logActivity("delete_certificate", certObj.mssv, { id: certObj.id });
     scheduleUiRefresh();
+  }
+
+  // Xóa nhiều ảnh cùng lúc: 1 lần xóa metadata, 1 lần xóa file Storage.
+  async function deleteCertificatesBatch(certObjs) {
+    const list = (certObjs || []).filter(Boolean);
+    if (!list.length) return { deleted: 0 };
+    const client = getClient();
+    const cfg = window.DIEMDANH_SUPABASE_CONFIG;
+    const ids = Array.from(new Set(list.map((c) => String(c.id)).filter(Boolean)));
+    if (!ids.length) return { deleted: 0 };
+
+    const { error: dbErr } = await client.from("certificates").delete().in("id", ids);
+    if (dbErr) throw new Error("Lỗi xóa metadata chứng nhận: " + dbErr.message);
+
+    const paths = Array.from(new Set(list.map((c) => c.storage_path).filter(Boolean)));
+    if (paths.length) {
+      const { error: stErr } = await client.storage.from(cfg.CERT_BUCKET).remove(paths);
+      if (stErr) console.warn("Không xóa được file Storage:", stErr.message);
+      paths.forEach((p) => signedUrlCache.delete(p));
+    }
+
+    const removed = new Set(ids);
+    const touched = new Set(list.map((c) => c.mssv).filter(Boolean));
+    for (const mssv of touched) {
+      if (state.certs[mssv]) {
+        state.certs[mssv] = state.certs[mssv].filter((c) => !removed.has(String(c.id)));
+      }
+    }
+    await logActivity("delete_certificates", "certificates", { count: ids.length });
+    scheduleUiRefresh();
+    return { deleted: ids.length };
   }
 
   async function downloadCertificateFile(certObj) {
@@ -1477,6 +1510,7 @@
     deleteArchivesByIds,
     uploadCertificates,
     deleteCertificate,
+    deleteCertificatesBatch,
     downloadCertificateFile,
     getCertSignedUrl,
     sendSupportMessage,
