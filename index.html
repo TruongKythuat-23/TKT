@@ -1254,9 +1254,12 @@
       let lookupFilter = "";
       let lookupDeleteMode = false;
       let selectedLookupMssvs = new Set();
+      let studentCertFolderFilter = "all";
 
       // --- Công cụ xóa hình ảnh giấy chứng nhận (trong trang Tra cứu) ---
       const CERT_CLEANUP_PAGE_SIZE = 24;
+      const CERT_SIMILARITY_THRESHOLD = 10;
+      const CERT_ANALYZE_CONCURRENCY = 10;
       const CERT_IMG_PLACEHOLDER =
         "data:image/svg+xml;charset=utf-8," +
         encodeURIComponent(
@@ -1269,7 +1272,6 @@
       let certCleanupStatus = null;
       let certCleanupBusy = false;
       let certCleanupProgressText = "";
-      let certCleanupThreshold = 10;
       const certAnalysisCache = new Map(); // cert id -> { thumb, hash, error }
       let certCleanupRenderToken = 0;
       let certCleanupById = new Map();
@@ -1279,6 +1281,8 @@
       let certCleanupFolder = "all";
       let certZipBusy = false;
       let certZipCancel = false;
+      let certSimilarityRunning = false;
+      let certSimilarityCancel = false;
 
       function formatBytes(n) {
         n = Number(n) || 0;
@@ -1789,31 +1793,45 @@
         }
       }
 
-      async function findSimilarCertificates(threshold) {
+      async function findSimilarCertificates(threshold = CERT_SIMILARITY_THRESHOLD) {
         if (certRefHash === null) throw new Error("Hãy chọn 1 ảnh mẫu trước.");
         if (certCleanupBusy) return [];
         const all = flattenCertificateList().filter(
           (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
         );
-        const matches = [];
         certCleanupBusy = true;
+        certSimilarityRunning = true;
+        certSimilarityCancel = false;
         certCleanupProgressText = "Đang phân tích ảnh...";
         updateCertCleanupProgressDom();
+        const hits = [];
+        let nextIndex = 0;
+        let done = 0;
+        let cancelledRun = false;
         try {
-          for (let i = 0; i < all.length; i++) {
-            if (activeTab !== "lookup") break;
-            certCleanupProgressText = `Đang so sánh ảnh ${i + 1}/${all.length}...`;
-            updateCertCleanupProgressDom();
-            const info = await analyzeCertImage(all[i]);
-            if (info.hash !== null && isSimilarFingerprint(info.hash, certRefHash, threshold)) {
-              matches.push(all[i]);
+          const concurrency = Math.max(1, Math.min(CERT_ANALYZE_CONCURRENCY, all.length));
+          const runners = Array.from({ length: concurrency }, async () => {
+            while (activeTab === "lookup" && !certSimilarityCancel) {
+              const i = nextIndex++;
+              if (i >= all.length) return;
+              const info = await analyzeCertImage(all[i]);
+              done += 1;
+              certCleanupProgressText = `Đang so sánh ảnh ${done}/${all.length}... (${concurrency} ảnh cùng lúc)`;
+              updateCertCleanupProgressDom();
+              if (info.hash !== null && isSimilarFingerprint(info.hash, certRefHash, threshold)) {
+                hits.push({ index: i, cert: all[i] });
+              }
             }
-            if (i % 4 === 0) await new Promise((r) => setTimeout(r, 0));
-          }
+          });
+          await Promise.all(runners);
         } finally {
+          cancelledRun = certSimilarityCancel;
           certCleanupBusy = false;
+          certSimilarityRunning = false;
+          certSimilarityCancel = false;
         }
-        return matches;
+        if (cancelledRun) return null;
+        return hits.sort((a, b) => a.index - b.index).map((h) => h.cert);
       }
 
       async function deleteCertificatesByIds(ids) {
@@ -1977,13 +1995,8 @@
                 }
               </div>
               <div class="toolbar-row" style="margin-top:8px;">
-                <label style="font-size:12.5px; display:flex; align-items:center; gap:6px;">
-                  Độ giống:
-                  <input id="cert-cleanup-threshold" type="range" min="0" max="24" value="${certCleanupThreshold}" style="width:120px;" />
-                  <span id="cert-cleanup-threshold-val" style="font-weight:700;">${certCleanupThreshold}</span>
-                </label>
-                <button id="cert-cleanup-confirm-ref" type="button" class="btn-excel btn-excel-primary" ${certRefPendingId ? "" : "disabled"}>✅ Xác nhận &amp; nhận diện</button>
-                <button id="cert-cleanup-delete-similar" type="button" class="btn-excel btn-excel-danger" ${certRefHash === null ? "disabled" : ""}>🗑 Xóa tất cả ảnh giống</button>
+                <button id="cert-cleanup-confirm-ref" type="button" class="btn-excel btn-excel-primary" ${certRefPendingId ? "" : "disabled"}>Nhận diện</button>
+                <button id="cert-cleanup-delete-similar" type="button" class="btn-excel btn-excel-danger" ${certRefHash === null ? "disabled" : ""}>Xóa tất cả</button>
               </div>
             </div>
 
@@ -2005,12 +2018,6 @@
       function bindCertCleanupEvents(ws) {
         if (!certCleanupOpen) return;
         const rerender = () => renderAdminLookup(ws);
-        const thresholdEl = document.getElementById("cert-cleanup-threshold");
-        const thresholdValEl = document.getElementById("cert-cleanup-threshold-val");
-        thresholdEl?.addEventListener("input", () => {
-          certCleanupThreshold = Number(thresholdEl.value);
-          if (thresholdValEl) thresholdValEl.textContent = thresholdEl.value;
-        });
 
         document.getElementById("cert-cleanup-close")?.addEventListener("click", () => {
           certCleanupOpen = false;
@@ -2019,6 +2026,7 @@
 
         document.querySelectorAll("[data-cert-folder]").forEach((chip) => {
           chip.addEventListener("click", () => {
+            if (certSimilarityRunning) certSimilarityCancel = true;
             certCleanupFolder = chip.dataset.certFolder;
             certCleanupPage = 1;
             certCleanupSelected.clear();
@@ -2143,13 +2151,24 @@
               certCleanupStatus = { type: "error", html: `❌ Không đọc được ảnh mẫu: ${escapeHtml(info.error)}` };
             } else {
               certRefThumb = info.thumb;
-              certCleanupStatus = { type: "info", html: "Đã chọn ảnh mẫu. Nhấn <strong>Xác nhận &amp; nhận diện</strong> để tìm các giấy chứng nhận giống nhau." };
+              certCleanupStatus = { type: "info", html: "Đã chọn ảnh mẫu. Nhấn <strong>Nhận diện</strong> để tìm các giấy chứng nhận giống nhau." };
             }
             rerender();
           });
         }
 
         document.getElementById("cert-cleanup-confirm-ref")?.addEventListener("click", async () => {
+          if (certSimilarityRunning) {
+            certSimilarityCancel = true;
+            certCleanupProgressText = "Đang dừng nhận diện...";
+            updateCertCleanupProgressDom();
+            const stopBtn = document.getElementById("cert-cleanup-confirm-ref");
+            if (stopBtn) {
+              stopBtn.textContent = "⏹ Đang dừng...";
+              stopBtn.disabled = true;
+            }
+            return;
+          }
           const cert = certCleanupById.get(certRefPendingId);
           if (!cert) return;
           try {
@@ -2159,21 +2178,32 @@
             if (info.hash === null) throw new Error(info.error || "Không đọc được ảnh mẫu.");
             certRefHash = info.hash;
             certRefThumb = info.thumb;
-            const matches = (await findSimilarCertificates(certCleanupThreshold)).filter((c) => c.id !== certRefPendingId);
+            const runBtn = document.getElementById("cert-cleanup-confirm-ref");
+            if (runBtn) {
+              runBtn.textContent = "⏹ Dừng";
+              runBtn.disabled = false;
+            }
+            const matches = await findSimilarCertificates();
+            if (matches === null) {
+              certCleanupStatus = { type: "info", html: "⏹ Đã dừng nhận diện." };
+              rerender();
+              return;
+            }
+            const filteredMatches = matches.filter((c) => c.id !== certRefPendingId);
             certCleanupSelected.clear();
-            matches.forEach((c) => certCleanupSelected.add(c.id));
-            if (matches.length) {
+            filteredMatches.forEach((c) => certCleanupSelected.add(c.id));
+            if (filteredMatches.length) {
               const filtered = filterCertificateList(flattenCertificateList(), certCleanupFilter).filter(
                 (c) => certCleanupFolder === "all" || normalizeFolderKey(getCertFolder(c)) === certCleanupFolder
               );
-              const idx = filtered.findIndex((c) => c.id === matches[0].id);
+              const idx = filtered.findIndex((c) => c.id === filteredMatches[0].id);
               if (idx >= 0) certCleanupPage = Math.floor(idx / CERT_CLEANUP_PAGE_SIZE) + 1;
             }
             certCleanupStatus = {
-              type: matches.length ? "info" : "error",
-              html: matches.length
-                ? `🔍 Nhận diện được <strong>${matches.length}</strong> giấy chứng nhận giống ảnh mẫu (đã chọn sẵn). Kiểm tra rồi bấm “Xóa ảnh đã chọn”.`
-                : "Không tìm thấy giấy chứng nhận nào giống ảnh mẫu. Hãy tăng thanh độ giống rồi thử lại."
+              type: filteredMatches.length ? "info" : "error",
+              html: filteredMatches.length
+                ? `🔍 Nhận diện được <strong>${filteredMatches.length}</strong> giấy chứng nhận giống ảnh mẫu (đã chọn sẵn). Kiểm tra rồi bấm “Xóa ảnh đã chọn”.`
+                : "Không tìm thấy giấy chứng nhận nào giống ảnh mẫu trong phạm vi đang chọn. Hãy thử ảnh mẫu khác."
             };
           } catch (err) {
             certCleanupStatus = { type: "error", html: `❌ ${escapeHtml(err.message || err)}` };
@@ -2183,21 +2213,38 @@
 
         document.getElementById("cert-cleanup-delete-similar")?.addEventListener("click", async () => {
           if (certRefHash === null || !certRefPendingId) return;
+          if (certSimilarityRunning) {
+            certSimilarityCancel = true;
+            certCleanupProgressText = "Đang dừng nhận diện...";
+            updateCertCleanupProgressDom();
+            return;
+          }
           try {
             certCleanupStatus = { type: "info", html: "⏳ Đang nhận diện các giấy chứng nhận giống nhau..." };
             rerender();
-            const matches = (await findSimilarCertificates(certCleanupThreshold)).filter((c) => c.id !== certRefPendingId);
-            if (!matches.length) {
+            const runBtn = document.getElementById("cert-cleanup-confirm-ref");
+            if (runBtn) {
+              runBtn.textContent = "⏹ Dừng";
+              runBtn.disabled = false;
+            }
+            const matches = await findSimilarCertificates();
+            if (matches === null) {
+              certCleanupStatus = { type: "info", html: "⏹ Đã dừng nhận diện." };
+              rerender();
+              return;
+            }
+            const filteredMatches = matches.filter((c) => c.id !== certRefPendingId);
+            if (!filteredMatches.length) {
               certCleanupStatus = { type: "error", html: "Không tìm thấy giấy chứng nhận nào giống ảnh mẫu." };
               rerender();
               return;
             }
-            if (!window.confirm(`Tìm thấy ${matches.length} giấy chứng nhận giống ảnh mẫu. Xóa tất cả ${matches.length} ảnh này? Hành động không thể hoàn tác.`)) {
-              certCleanupStatus = { type: "info", html: `Đã hủy xóa. Tìm thấy <strong>${matches.length}</strong> ảnh giống.` };
+            if (!window.confirm(`Tìm thấy ${filteredMatches.length} giấy chứng nhận giống ảnh mẫu. Xóa tất cả ${filteredMatches.length} ảnh này? Hành động không thể hoàn tác.`)) {
+              certCleanupStatus = { type: "info", html: `Đã hủy xóa. Tìm thấy <strong>${filteredMatches.length}</strong> ảnh giống.` };
               rerender();
               return;
             }
-            await deleteCertificatesByIds(matches.map((c) => c.id));
+            await deleteCertificatesByIds(filteredMatches.map((c) => c.id));
           } catch (err) {
             certCleanupStatus = { type: "error", html: `❌ ${escapeHtml(err.message || err)}` };
             rerender();
@@ -2222,6 +2269,15 @@
           ? students.find((s) => s.mssv === lookupResultMssv)
           : null;
         const stuCerts = foundStu ? certs[foundStu.mssv] || [] : [];
+        const studentFolderCounts = new Map();
+        stuCerts.forEach((c) => {
+          const key = normalizeFolderKey(getCertFolder(c));
+          studentFolderCounts.set(key, (studentFolderCounts.get(key) || 0) + 1);
+        });
+        const displayStuCerts =
+          studentCertFolderFilter === "all"
+            ? stuCerts
+            : stuCerts.filter((c) => normalizeFolderKey(getCertFolder(c)) === studentCertFolderFilter);
 
         const q = normalizeText(lookupFilter);
         const filtered = students.filter((s) => {
@@ -2306,6 +2362,7 @@
                   📤 Upload hình ảnh Giấy chứng nhận cho ${escapeHtml(foundStu.name)} (${escapeHtml(foundStu.mssv)})
                 </div>
                 <div class="toolbar-row">
+                  <input id="cert-file-input" type="file" accept="image/*" multiple class="excel-input" />
                   <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600;">
                     Thư mục:
                     <input id="cert-upload-folder" class="excel-input" list="cert-upload-folder-options" value="${escapeHtml(selectedUploadFolder)}" placeholder="Nhập" style="min-width:150px;" />
@@ -2318,17 +2375,32 @@
                         .join("")}
                     </datalist>
                   </label>
-                  <input id="cert-file-input" type="file" accept="image/*" multiple class="excel-input" />
                 </div>
+              </div>
+
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:10px 0;">
+                <span style="font-size:12.5px; font-weight:700; color:var(--excel-green-dark);">Năm:</span>
+                <button type="button" class="btn-excel ${studentCertFolderFilter === "all" ? "btn-excel-primary" : "btn-excel-secondary"}" data-student-cert-folder="all" style="padding:3px 10px; font-size:12px;">
+                  Tất cả (${stuCerts.length})
+                </button>
+                ${uploadFolderGroups
+                  .map((g) => {
+                    const active = studentCertFolderFilter === g.key;
+                    return `<button type="button" class="btn-excel ${active ? "btn-excel-primary" : "btn-excel-secondary"}" data-student-cert-folder="${escapeHtml(g.key)}" style="padding:3px 10px; font-size:12px;">
+                      ${escapeHtml(certFolderDisplay(g.label))} (${studentFolderCounts.get(g.key) || 0})
+                    </button>`;
+                  })
+                  .join("")}
               </div>
 
               <div class="cert-thumb-grid">
                 ${
-                  stuCerts.length === 0
-                    ? `<p style="color:var(--text-muted); font-size:13px; grid-column:1/-1;">Chưa có hình ảnh giấy chứng nhận nào cho sinh viên này.</p>`
-                    : stuCerts
-                        .map(
-                          (c, idx) => `
+                  displayStuCerts.length === 0
+                    ? `<p style="color:var(--text-muted); font-size:13px; grid-column:1/-1;">${stuCerts.length === 0 ? "Chưa có hình ảnh giấy chứng nhận nào cho sinh viên này." : "Không có hình ảnh nào trong thư mục đang chọn."}</p>`
+                    : displayStuCerts
+                        .map((c) => {
+                          const idx = stuCerts.indexOf(c);
+                          return `
                         <div class="cert-card">
                           <img src="${c.dataUrl}" alt="${escapeHtml(c.name)}" data-idx="${idx}" class="cert-preview-img" loading="lazy" decoding="async" />
                           <div class="cert-card-footer">
@@ -2336,8 +2408,8 @@
                             <button type="button" class="btn-excel btn-excel-danger btn-del-cert" data-idx="${idx}" style="padding:2px 7px; font-size:11px;">Xóa</button>
                           </div>
                         </div>
-                      `
-                        )
+                      `;
+                        })
                         .join("")
                 }
               </div>
@@ -2482,6 +2554,7 @@
         ws.querySelectorAll(".btn-select-lookup-stu").forEach((selBtn) => {
           selBtn.addEventListener("click", () => {
             lookupResultMssv = selBtn.dataset.mssv;
+            studentCertFolderFilter = "all";
             lookupStatusBanner = null;
             renderAdminLookup(ws);
             ws.scrollTo({ top: 0, behavior: "smooth" });
@@ -2696,6 +2769,13 @@
             }
           });
         }
+
+        ws.querySelectorAll("[data-student-cert-folder]").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            studentCertFolderFilter = chip.dataset.studentCertFolder;
+            renderAdminLookup(ws);
+          });
+        });
 
         ws.querySelectorAll(".btn-del-cert").forEach((delBtn) => {
           delBtn.addEventListener("click", async () => {

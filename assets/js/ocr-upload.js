@@ -1773,6 +1773,7 @@
         .toUpperCase()
         .replace(/[OQĐD]/g, "0")
         .replace(/[IL|!]/g, "1")
+        .replace(/\]/g, "1")
         .replace(/Z/g, "2")
         .replace(/S/g, "5")
         .replace(/G/g, "6")
@@ -1811,9 +1812,9 @@
         const runs = String(text)
           .split(/[\s,;:|/()]+/)
           .map((tok) => String(fixOcrConfusablesForMssv(tok) || "").replace(/\D/g, ""))
-          .filter((r) => r.length >= 4);
+          .filter((r) => r.length >= 1);
         for (let i = 0; i < runs.length; i++) {
-          addMssvCandidate(runs[i]);
+          if (runs[i].length >= 4) addMssvCandidate(runs[i]);
           if (runs[i + 1]) addMssvCandidate(runs[i] + runs[i + 1]);
         }
       }
