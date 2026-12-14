@@ -262,36 +262,54 @@
     // Hỗ trợ:
     // - Nhập Họ tên + MSSV (mật khẩu ban đầu = MSSV)
     // - Hoặc nếu đã đổi mật khẩu: nhập MSSV ở ô đầu + mật khẩu mới, hoặc Họ tên (dùng hint MSSV đã lưu trên thiết bị)
-    const looksLikeMssv = /^[0-9A-Za-z_-]{6,20}$/.test(cleanPass) && !/\s/.test(cleanPass);
-    let candidateMssv = "";
-
-    if (/^\d{6,15}$/.test(cleanName)) {
-      candidateMssv = cleanName;
-    } else if (looksLikeMssv) {
-      candidateMssv = cleanPass;
+    const isMssvLike = (v) => /^\d{6,15}$/.test(String(v || "").trim());
+    let rememberedMssv = "";
+    try {
+      rememberedMssv = localStorage.getItem("dd_last_student_mssv_v1") || "";
+    } catch (e) {
+      rememberedMssv = "";
+    }
+    const candidates = [];
+    const pushCandidate = (m) => {
+      const v = String(m || "").trim();
+      if (v && !candidates.includes(v)) candidates.push(v);
+    };
+    if (isMssvLike(cleanName)) {
+      // Người dùng nhập MSSV trực tiếp ở ô đầu tiên.
+      pushCandidate(cleanName);
     } else {
-      try {
-        candidateMssv = localStorage.getItem("dd_last_student_mssv_v1") || "";
-      } catch (e) {
-        candidateMssv = "";
+      // Ưu tiên MSSV đã lưu trên thiết bị: khi đó ô mật khẩu có thể là mật khẩu mới
+      // (không còn bị hiểu nhầm là MSSV như trước).
+      pushCandidate(rememberedMssv);
+      if (isMssvLike(cleanPass)) pushCandidate(cleanPass);
+    }
+
+    if (!candidates.length) {
+      throw new Error(
+        "Không xác định được MSSV. Vui lòng nhập MSSV vào ô Họ và tên khi đăng nhập trên thiết bị mới."
+      );
+    }
+
+    let candidateMssv = candidates[0];
+    let authResult = null;
+    for (const m of candidates.slice(0, 2)) {
+      const attempt = await client.auth.signInWithPassword({
+        email: studentEmailFromMssv(m),
+        password: cleanPass
+      });
+      authResult = attempt;
+      if (!attempt.error) {
+        candidateMssv = m;
+        break;
       }
     }
 
-    if (!candidateMssv) {
-      throw new Error("Thông tin Họ và tên hoặc Mật khẩu (MSSV) không chính xác!");
-    }
-
-    const email = studentEmailFromMssv(candidateMssv);
-    let authResult = await client.auth.signInWithPassword({
-      email,
-      password: cleanPass
-    });
-
     // Nếu chưa có tài khoản Supabase Auth -> đối chiếu Họ tên + MSSV qua RPC bảo mật để cấp tài khoản lần đầu
     if (authResult.error) {
+      const verifyMssv = isMssvLike(cleanPass) ? cleanPass.trim() : candidateMssv;
       const { data: verifyData, error: verifyErr } = await client.rpc("verify_student_identity", {
         p_full_name: cleanName,
-        p_mssv: cleanPass
+        p_mssv: verifyMssv
       });
 
       if (!verifyErr && verifyData && verifyData.exists) {
@@ -326,7 +344,10 @@
         }
         authResult = { data: signUpData, error: null };
       } else {
-        throw new Error("Thông tin Họ và tên hoặc Mật khẩu (MSSV) không chính xác!");
+        throw new Error(
+          "Thông tin Họ và tên hoặc Mật khẩu (MSSV) không chính xác!" +
+            (isMssvLike(cleanPass) ? "" : " Nếu quên mật khẩu, hãy liên hệ Zalo 0868 305 877.")
+        );
       }
     }
 

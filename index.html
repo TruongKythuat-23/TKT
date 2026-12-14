@@ -54,7 +54,7 @@
             </div>
           </div>
           <div class="excel-form-row">
-            <label class="excel-cell-label" for="login-pass">Mật khẩu (MSSV)</label>
+            <label class="excel-cell-label" for="login-pass">Mật khẩu</label>
             <div class="excel-cell-input">
               <input id="login-pass" type="password" placeholder="Nhập MSSV hoặc mật khẩu..." autocomplete="off" />
               <button id="btn-toggle-pass" class="toggle-pass-btn" type="button" title="Hiện/Ẩn mật khẩu">👁</button>
@@ -63,6 +63,12 @@
         </div>
 
         <div id="login-error" class="login-error"></div>
+        <div style="text-align:right; margin:-4px 0 10px;">
+          <button id="btn-forgot-pass" type="button" style="border:0; background:none; color:#0284c7; cursor:pointer; font-size:12.5px; text-decoration:underline;">Quên mật khẩu?</button>
+        </div>
+        <div id="forgot-pass-info" class="hidden" style="margin-bottom:12px; padding:10px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:13px; color:#1e3a8a;">
+          Liên hệ hỗ trợ qua ZALO: <strong>0868 305 877</strong>
+        </div>
         <div id="supabase-setup-notice" class="hidden" style="margin-bottom:12px; text-align:center;">
           <button id="btn-open-supabase-setup" class="btn-excel btn-excel-secondary" type="button" style="font-size:12.5px; padding:6px 12px;">
             ⚙️ Nhập SUPABASE_URL &amp; ANON_KEY để kết nối
@@ -391,7 +397,7 @@
         const rawPass = loginPassInput.value.trim();
 
         if (!rawName || !rawPass) {
-          loginError.textContent = "Vui lòng nhập đầy đủ Họ và tên và Mật khẩu (MSSV)!";
+          loginError.textContent = "Vui lòng nhập đầy đủ Họ và tên và Mật khẩu!";
           return;
         }
 
@@ -423,6 +429,9 @@
       }
 
       btnLogin.addEventListener("click", handleLogin);
+      document.getElementById("btn-forgot-pass")?.addEventListener("click", () => {
+        document.getElementById("forgot-pass-info")?.classList.toggle("hidden");
+      });
       [loginNameInput, loginPassInput].forEach((inp) => {
         inp.addEventListener("keydown", (e) => {
           if (e.key === "Enter") handleLogin();
@@ -456,8 +465,14 @@
               Lưu ý bảo mật: MSSV chỉ là mật khẩu ban đầu. Bạn nên đặt mật khẩu riêng (tối thiểu 8 ký tự, gồm chữ và số) để bảo vệ hồ sơ và giấy chứng nhận cá nhân.
             </p>
             <div style="display:flex; flex-direction:column; gap:10px;">
-              <input id="modal-new-pass" class="excel-input" type="password" placeholder="Nhập mật khẩu mới (>= 8 ký tự, có chữ và số)..." />
-              <input id="modal-confirm-pass" class="excel-input" type="password" placeholder="Nhập lại mật khẩu mới..." />
+              <div style="position:relative;">
+                <input id="modal-new-pass" class="excel-input" type="password" placeholder="Nhập mật khẩu mới (>= 8 ký tự, có chữ và số)..." style="width:100%; padding-right:38px;" />
+                <button id="modal-toggle-new-pass" type="button" title="Hiện/Ẩn mật khẩu" style="position:absolute; right:6px; top:50%; transform:translateY(-50%); border:0; background:transparent; cursor:pointer; font-size:16px;">👁</button>
+              </div>
+              <div style="position:relative;">
+                <input id="modal-confirm-pass" class="excel-input" type="password" placeholder="Nhập lại mật khẩu mới..." style="width:100%; padding-right:38px;" />
+                <button id="modal-toggle-confirm-pass" type="button" title="Hiện/Ẩn mật khẩu" style="position:absolute; right:6px; top:50%; transform:translateY(-50%); border:0; background:transparent; cursor:pointer; font-size:16px;">👁</button>
+              </div>
               <div id="modal-pass-msg" style="font-size:13px; font-weight:600; color:var(--danger);"></div>
               <div class="toolbar-row" style="justify-content:flex-end;">
                 <button id="modal-cancel-pass" class="btn-excel btn-excel-secondary" type="button">Đóng</button>
@@ -469,6 +484,18 @@
           document.getElementById("modal-cancel-pass").addEventListener("click", () => {
             appModal.classList.add("hidden");
           });
+          const bindPassToggle = (inputId, btnId) => {
+            const inputEl = document.getElementById(inputId);
+            const toggleEl = document.getElementById(btnId);
+            if (!inputEl || !toggleEl) return;
+            toggleEl.addEventListener("click", () => {
+              const show = inputEl.type === "password";
+              inputEl.type = show ? "text" : "password";
+              toggleEl.textContent = show ? "🙈" : "👁";
+            });
+          };
+          bindPassToggle("modal-new-pass", "modal-toggle-new-pass");
+          bindPassToggle("modal-confirm-pass", "modal-toggle-confirm-pass");
           document.getElementById("modal-save-pass").addEventListener("click", async () => {
             const p1 = document.getElementById("modal-new-pass").value.trim();
             const p2 = document.getElementById("modal-confirm-pass").value.trim();
@@ -505,17 +532,12 @@
           currentUser.role === "admin" ? "Xin chào, Phan Văn Thiệt" : currentUser.name;
         document.getElementById("topbar-role-badge").textContent =
           currentUser.role === "admin" ? "Quản trị viên" : "Sinh viên";
-        document.getElementById("sidebar-user-name").textContent =
-          currentUser.role === "admin" ? "Phan Văn Thiệt" : currentUser.name;
+        document.getElementById("sidebar-user-name").textContent = currentUser.name;
         document.getElementById("sidebar-user-sub").textContent =
           currentUser.role === "admin" ? "Quyền: Toàn hệ thống" : `MSSV: ${currentUser.mssv}`;
 
         if (btnChangePass) {
-          if (currentUser.role === "admin") {
-            btnChangePass.classList.remove("hidden");
-          } else {
-            btnChangePass.classList.add("hidden");
-          }
+          btnChangePass.classList.remove("hidden");
         }
 
         activeTab = "home";
@@ -2948,7 +2970,7 @@
                   <th>Chọn</th>
                   <th>STT</th>
                   <th>Họ và tên</th>
-                  <th>Mật khẩu (MSSV)</th>
+                  <th>MSSV (mật khẩu ban đầu)</th>
                   <th>Lớp</th>
                   <th>Thao tác</th>
                 </tr>
@@ -3132,7 +3154,7 @@
                       <input id="edit-acc-name" class="excel-input" style="width:100%;" type="text" value="${escapeHtml(draftName)}" />
                     </div>
                     <div>
-                      <label style="font-size:13px; font-weight:600; display:block; margin-bottom:4px;">Mật khẩu (MSSV)</label>
+                      <label style="font-size:13px; font-weight:600; display:block; margin-bottom:4px;">MSSV (mật khẩu ban đầu)</label>
                       <input id="edit-acc-mssv" class="excel-input" style="width:100%;" type="text" value="${escapeHtml(draftMssv)}" />
                     </div>
                     <div>
@@ -3157,7 +3179,7 @@
                 const msgEl = document.getElementById("edit-acc-msg");
                 if (!newName || !newMssv) {
                   msgEl.style.color = "var(--danger)";
-                  msgEl.textContent = "Họ và tên và Mật khẩu (MSSV) không được để trống.";
+                  msgEl.textContent = "Họ và tên và MSSV không được để trống.";
                   return;
                 }
 
@@ -3170,7 +3192,7 @@
                       </p>
                       <div style="text-align:left; background:#f8fafc; border:1px solid var(--excel-border); border-radius:6px; padding:10px 12px; font-size:13px; margin-bottom:14px;">
                         <div>• Họ và tên: <strong>${escapeHtml(newName)}</strong></div>
-                        <div>• Mật khẩu (MSSV): <strong>${escapeHtml(newMssv)}</strong></div>
+                        <div>• MSSV: <strong>${escapeHtml(newMssv)}</strong></div>
                         <div>• Lớp: <strong>${escapeHtml(newLop || "-")}</strong></div>
                       </div>
                       <div id="confirm-edit-acc-msg" style="font-size:13px; font-weight:600; margin-bottom:10px;"></div>
