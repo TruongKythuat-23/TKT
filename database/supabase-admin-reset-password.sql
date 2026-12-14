@@ -52,8 +52,17 @@ BEGIN
   WHERE id = v_uid;
 
   -- Thu hồi phiên đăng nhập cũ để mật khẩu mới có hiệu lực ngay.
-  DELETE FROM auth.sessions WHERE user_id = v_uid;
-  DELETE FROM auth.refresh_tokens WHERE user_id = v_uid;
+  -- auth.sessions.user_id là uuid; auth.refresh_tokens.user_id là varchar
+  -- ở nhiều phiên bản Supabase nên phải ép kiểu.
+  BEGIN
+    DELETE FROM auth.sessions WHERE user_id::text = v_uid::text;
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    DELETE FROM auth.refresh_tokens WHERE user_id::text = v_uid::text;
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
 
   INSERT INTO public.activity_logs(actor_user_id, actor_role, actor_mssv, action, target, details)
   VALUES (

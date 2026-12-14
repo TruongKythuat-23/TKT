@@ -528,10 +528,12 @@
         pageLogin.classList.add("hidden");
         pageApp.classList.remove("hidden");
 
-        document.getElementById("topbar-username").textContent = currentUser.name;
+        document.getElementById("topbar-username").textContent =
+          currentUser.role === "admin" ? "Xin chào, Phan Văn Thiệt" : currentUser.name;
         document.getElementById("topbar-role-badge").textContent =
           currentUser.role === "admin" ? "Quản trị viên" : "Sinh viên";
-        document.getElementById("sidebar-user-name").textContent = currentUser.name;
+        document.getElementById("sidebar-user-name").textContent =
+          currentUser.role === "admin" ? "Phan Văn Thiệt" : currentUser.name;
         document.getElementById("sidebar-user-sub").textContent =
           currentUser.role === "admin" ? "Quyền: Toàn hệ thống" : `MSSV: ${currentUser.mssv}`;
 
