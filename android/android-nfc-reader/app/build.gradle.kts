@@ -13,6 +13,19 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+
+        // Token chia sẻ với NFC bridge (đặt NFC_BRIDGE_TOKEN ở server).
+        // Truyền khi build: gradlew assembleDebug -PnfcBridgeToken=... 
+        // hoặc đặt biến môi trường NFC_BRIDGE_TOKEN.
+        val nfcBridgeToken = (project.findProperty("nfcBridgeToken") as String?)
+            ?: System.getenv("NFC_BRIDGE_TOKEN")
+            ?: ""
+        val escapedToken = nfcBridgeToken.replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "NFC_BRIDGE_TOKEN", "\"$escapedToken\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {

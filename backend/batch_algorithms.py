@@ -89,25 +89,6 @@ def normalize_mssv(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "", s).upper()
 
 
-def compact_digit_spacing(text: str) -> str:
-    """Nối các nhóm số bị OCR chèn dấu cách/chấm/gạch (vd '2680782002 6' -> '26807820026')."""
-    out = str(text or "")
-    prev = None
-    while out != prev:
-        prev = out
-        out = re.sub(r"(?<=\d)[\s.\-]+(?=\d)", "", out)
-    return out
-
-
-def compact_digit_value(value: str) -> str:
-    raw = str(value or "").strip()
-    m = re.search(r"\d{6,14}", compact_digit_spacing(raw))
-    if m:
-        return m.group(0)
-    parts = raw.split()
-    return parts[0] if parts else raw
-
-
 def fix_mssv_confusables(text: str) -> str:
     s = str(text or "").upper()
     s = re.sub(r"[OQĐD]", "0", s)
@@ -133,98 +114,6 @@ def fold_for_filter(text: str) -> str:
     s = fold_no_accents(text).lower()
     s = re.sub(r"[^a-z0-9\s]", " ", s)
     return re.sub(r"\s+", " ", s).strip()
-
-
-# OCR hay nhầm các cặp ký tự này khi đọc mã lớp.
-CLASS_CHAR_CONFUSIONS = {"O": "0", "Q": "0", "D": "0", "I": "1", "L": "1", "S": "5", "B": "8", "G": "6", "Z": "2"}
-
-
-def fold_class_chars(text: str) -> str:
-    return re.sub(r"[^A-Z0-9]", "", fold_no_accents(text))
-
-
-def _class_char_equals(a: str, b: str) -> bool:
-    if a == b:
-        return True
-    return CLASS_CHAR_CONFUSIONS.get(a, a) == CLASS_CHAR_CONFUSIONS.get(b, b)
-
-
-def class_edit_distance(a: str, b: str) -> int:
-    m, n = len(a), len(b)
-    if m == 0:
-        return n
-    if n == 0:
-        return m
-    prev = list(range(n + 1))
-    for i in range(1, m + 1):
-        cur = [i] + [0] * n
-        for j in range(1, n + 1):
-            cur[j] = (
-                prev[j - 1]
-                if _class_char_equals(a[i - 1], b[j - 1])
-                else 1 + min(prev[j - 1], prev[j], cur[j - 1])
-            )
-        prev = cur
-    return prev[n]
-
-
-def closest_class_window_distance(haystack: str, needle: str) -> int:
-    """Khoảng cách sửa nhỏ nhất giữa needle và một cửa sổ cùng độ dài trong haystack (-1 nếu không có)."""
-    h, n = str(haystack or ""), str(needle or "")
-    if not h or not n or len(h) < len(n):
-        return -1
-    best = -1
-    for i in range(0, len(h) - len(n) + 1):
-        d = class_edit_distance(h[i : i + len(n)], n)
-        if best < 0 or d < best:
-            best = d
-            if d == 0:
-                break
-    return best
-
-
-def score_known_class_matches(
-    compact_text: str, known_classes: Dict[str, str], allow_fuzzy: bool = True
-) -> List[Tuple[float, str, int]]:
-    """Trả về [(score, normalized_key, distance)] cho các lớp trong DB khớp với text."""
-    text = str(compact_text or "")
-    results: List[Tuple[float, str, int]] = []
-    if not text:
-        return results
-    probe = text[:900]
-    # Chỉ so khớp mờ khi chuỗi có cả chữ và số (tránh tốn thời gian với dòng họ tên/đơn vị).
-    fuzzy_possible = bool(re.search(r"\d", text) and re.search(r"[A-Z]", text))
-    for norm_key in known_classes:
-        key_fold = fold_class_chars(norm_key)
-        if len(key_fold) < 4:
-            continue
-        if key_fold in text:
-            results.append((100.0 + len(key_fold) * 10, norm_key, 0))
-            continue
-        if not allow_fuzzy or not fuzzy_possible or len(probe) < len(key_fold):
-            continue
-        dist = closest_class_window_distance(probe, key_fold)
-        allowed = 2 if len(key_fold) >= 8 else 1
-        if dist >= 0 and dist <= allowed:
-            results.append((50.0 + len(key_fold) * 10 - dist * 15, norm_key, dist))
-    results.sort(key=lambda x: x[0], reverse=True)
-    return results
-
-
-def pick_class_from_line(raw_line: str, known_classes: Dict[str, str], by_mssv: Dict[str, Any]) -> Tuple[float, str, str]:
-    """Nhận diện Lớp/Chi hội trong 1 dòng: (score, raw, normalized). Trả về (0, '', '') nếu không thấy."""
-    cleaned = re.sub(r"\d{7,}", " ", str(raw_line or ""))
-    compact = fold_class_chars(cleaned)
-    if not compact:
-        return 0.0, "", ""
-    scored = score_known_class_matches(compact, known_classes, True)
-    if scored:
-        score, norm_key, _dist = scored[0]
-        return score, known_classes.get(norm_key, norm_key), norm_key
-    m = re.search(r"\d{2}[A-Z]{2,6}\d{1,3}[A-Z0-9]*", compact)
-    if m and m.group(0) not in by_mssv:
-        return 0.5, m.group(0), m.group(0)
-    return 0.0, "", ""
 
 
 def strip_name_prefixes(raw_name: str) -> str:
@@ -355,7 +244,6 @@ def build_student_index(students: List[Dict[str, Any]]) -> Dict[str, Any]:
     by_mssv: Dict[str, Dict[str, Any]] = {}
     by_norm_name: Dict[str, List[Dict[str, Any]]] = {}
     by_folded_name: Dict[str, List[Dict[str, Any]]] = {}
-    by_class: Dict[str, str] = {}
     mssv_lengths = set()
     indexed = []
 
@@ -368,8 +256,6 @@ def build_student_index(students: List[Dict[str, Any]]) -> Dict[str, Any]:
         if n_mssv:
             by_mssv[n_mssv] = stu
             mssv_lengths.add(len(n_mssv))
-        if n_class and n_class not in by_class:
-            by_class[n_class] = str(stu.get("lop", "")).strip()
         if n_name:
             by_norm_name.setdefault(n_name, []).append(stu)
         if f_name:
@@ -390,7 +276,6 @@ def build_student_index(students: List[Dict[str, Any]]) -> Dict[str, Any]:
         "by_mssv": by_mssv,
         "by_norm_name": by_norm_name,
         "by_folded_name": by_folded_name,
-        "by_class": by_class,
         "mssv_lengths": mssv_lengths or {8, 9, 10, 11},
         "indexed": indexed,
     }
@@ -402,15 +287,14 @@ def extract_fields_from_lines(
     by_mssv = student_index["by_mssv"]
     by_norm_name = student_index["by_norm_name"]
     by_folded_name = student_index["by_folded_name"]
-    known_classes: Dict[str, str] = student_index.get("by_class", {})
     mssv_lengths = student_index["mssv_lengths"]
 
     found_mssvs: List[Tuple[float, str, str]] = []
     found_names: List[Tuple[float, str, str, str]] = []
-    found_classes: List[Tuple[float, str, str]] = []
+    found_classes: List[str] = []
 
     label_re = re.compile(
-        r"(?:Sinh\s*viên|Họ\s*(?:và\s*)?tên|Student|Full\s*name|MSSV|Student\s*ID|Mã\s*(?:số\s*)?(?:sinh\s*viên|SV)|Chi\s*h[ộôoơ]i|Chi\s*hoi|L[ớóôơọòo6]p|Class|Mã\s*l[ớóôơọòo6]p)\s*[:\-–]?\s*",
+        r"(?:Sinh\s*viên|Họ\s*(?:và\s*)?tên|Student|Full\s*name|MSSV|Student\s*ID|Mã\s*(?:số\s*)?(?:sinh\s*viên|SV)|Chi\s*hội|Lớp|Class)\s*[:\-–]?\s*",
         re.IGNORECASE,
     )
 
@@ -423,7 +307,7 @@ def extract_fields_from_lines(
             if not val:
                 continue
             if any(k in lbl for k in ("mssv", "student id", "ma so", "ma sv")):
-                tok = compact_digit_value(val)
+                tok = val.split()[0]
                 cm = normalize_mssv(tok)
                 fm = fix_mssv_confusables(tok)
                 if cm in by_mssv:
@@ -439,18 +323,12 @@ def extract_fields_from_lines(
                 if 2 <= len(nn.split()) <= 6 and not is_likely_non_name(cn):
                     score = 2.0 if (nn in by_norm_name or fn in by_folded_name) else 1.2
                     found_names.append((score, cn, nn, fn))
-            elif any(k in lbl for k in ("chi hoi", "lop", "class")) or re.fullmatch(r"l[0-9o]+p", lbl):
-                score, raw_c, norm_c = pick_class_from_line(val, known_classes, by_mssv)
-                if norm_c and not norm_c.isdigit():
-                    found_classes.append((1.5 + score, raw_c, norm_c))
+            elif any(k in lbl for k in ("chi hoi", "lop", "class")):
+                cc = normalize_class(val.split()[0])
+                if cc and not cc.isdigit():
+                    found_classes.append(cc)
 
-        # Luôn thử khớp Lớp trong từng dòng: nhãn có thể bị OCR sai dấu,
-        # hoặc vùng quét chồng lấn ghép nhãn của dòng khác vào cùng dòng.
-        score_c, raw_c, norm_c = pick_class_from_line(line, known_classes, by_mssv)
-        if norm_c:
-            found_classes.append((score_c, raw_c, norm_c))
-
-        for tok in re.split(r"[\s,;:|/()]+", compact_digit_spacing(line)):
+        for tok in re.split(r"[\s,;:|/()]+", line):
             cm = normalize_mssv(tok)
             fm = fix_mssv_confusables(tok)
             if cm and cm in by_mssv:
@@ -481,23 +359,12 @@ def extract_fields_from_lines(
             elif f" {entry['folded_name']} " in folded_full:
                 found_names.append((1.5, entry["folded_name"], entry["folded_name"], entry["folded_name"]))
 
-    # Quét Lớp trên toàn văn bản (kể cả khi nhãn "Lớp/Chi hội" bị OCR sai).
-    # Chỉ khớp chính xác ở đây để tránh gợi ý mờ sai trên đoạn văn bản dài.
-    compact_full = fold_class_chars(re.sub(r"\d{7,}", " ", full_text))
-    for score, norm_key, _dist in score_known_class_matches(compact_full, known_classes, False):
-        found_classes.append((score / 100.0, known_classes.get(norm_key, norm_key), norm_key))
-
     found_mssvs.sort(key=lambda x: x[0], reverse=True)
     found_names.sort(key=lambda x: x[0], reverse=True)
 
-    class_scores: Dict[str, Tuple[float, str]] = {}
-    for score, raw_c, norm_c in found_classes:
-        if norm_c and (norm_c not in class_scores or score > class_scores[norm_c][0]):
-            class_scores[norm_c] = (score, raw_c)
-
     best_mssv = found_mssvs[0] if found_mssvs else None
     best_name = found_names[0] if found_names else None
-    best_class = max(class_scores.values(), key=lambda x: x[0])[1] if class_scores else ""
+    best_class = found_classes[0] if found_classes else ""
 
     return {
         "best_mssv": {"raw": best_mssv[1], "normalized": best_mssv[2]} if best_mssv else None,
@@ -644,8 +511,6 @@ def scan_certificate_bytes(image_bytes: bytes, students: List[Dict[str, Any]]) -
 
     all_lines: List[str] = []
     all_texts: List[str] = []
-    seen_lines = set()
-    seen_texts = set()
     used_engine = "none"
     preview_b64 = ""
 
@@ -658,16 +523,8 @@ def scan_certificate_bytes(image_bytes: bytes, students: List[Dict[str, Any]]) -
         if engine != "none":
             used_engine = engine
         if text:
-            text_key = fold_for_filter(text)
-            if text_key not in seen_texts:
-                seen_texts.add(text_key)
-                all_texts.append(text)
-        # Các vùng quét chồng lấn nhau -> bỏ các dòng bị đọc lặp lại.
-        for ln in lines:
-            line_key = fold_for_filter(ln)
-            if line_key and line_key not in seen_lines:
-                seen_lines.add(line_key)
-                all_lines.append(ln)
+            all_texts.append(text)
+            all_lines.extend(lines)
 
         extracted = extract_fields_from_lines(all_lines, "\n".join(all_texts), student_index)
         match = match_student(extracted, student_index)

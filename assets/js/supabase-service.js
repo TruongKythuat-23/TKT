@@ -160,6 +160,61 @@
   }
 
   async function loginWithForm(rawName, rawPass) {
+    enforceLoginCooldown();
+    try {
+      const user = await performLogin(rawName, rawPass);
+      clearLoginFailures();
+      return user;
+    } catch (err) {
+      registerLoginFailure();
+      throw err;
+    }
+  }
+
+  // Giới hạn số lần thử đăng nhập trên thiết bị (lớp bảo vệ bổ sung phía client;
+  // giới hạn thật nằm ở Supabase Auth + RPC phía database).
+  const LOGIN_GUARD_KEY = "dd_login_guard_v1";
+  const LOGIN_MAX_FREE_ATTEMPTS = 3;
+
+  function readLoginGuard() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(LOGIN_GUARD_KEY) || "{}");
+      return { failures: Number(parsed.failures) || 0, lastAt: Number(parsed.lastAt) || 0 };
+    } catch (e) {
+      return { failures: 0, lastAt: 0 };
+    }
+  }
+
+  function writeLoginGuard(guard) {
+    try {
+      localStorage.setItem(LOGIN_GUARD_KEY, JSON.stringify(guard));
+    } catch (e) {}
+  }
+
+  function enforceLoginCooldown() {
+    const guard = readLoginGuard();
+    if (guard.failures < LOGIN_MAX_FREE_ATTEMPTS) return;
+    const delayMs = Math.min(60000, 2000 * Math.pow(2, guard.failures - LOGIN_MAX_FREE_ATTEMPTS));
+    const remaining = guard.lastAt + delayMs - Date.now();
+    if (remaining > 0) {
+      throw new Error(
+        `Quá nhiều lần đăng nhập sai. Vui lòng thử lại sau ${Math.ceil(remaining / 1000)} giây.`
+      );
+    }
+  }
+
+  function registerLoginFailure() {
+    const guard = readLoginGuard();
+    writeLoginGuard({ failures: guard.failures + 1, lastAt: Date.now() });
+  }
+
+  function clearLoginFailures() {
+    try {
+      localStorage.removeItem(LOGIN_GUARD_KEY);
+    } catch (e) {}
+  }
+
+  async function performLogin(rawName, rawPass) {
     const client = getClient();
     const cfg = window.DIEMDANH_SUPABASE_CONFIG;
     const cleanName = String(rawName || "").trim().replace(/\s+/g, " ");
@@ -169,18 +224,29 @@
       throw new Error("Vui lòng nhập đầy đủ Họ và tên và Mật khẩu (MSSV)!");
     }
 
-    // 1. Kiểm tra đăng nhập Quản trị viên (1 tài khoản duy nhất)
-    const isAdminAlias = (cfg.ADMIN_ALIASES || []).some(
+    // 1. Đăng nhập Quản trị viên: nhập trực tiếp email quản trị.
+    //    Không còn email/alias admin nào được nhúng trong mã nguồn công khai.
+    const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanName);
+    const studentEmailSuffix = "@" + String(cfg.STUDENT_EMAIL_DOMAIN || "student.diemdanh.tkt").toLowerCase();
+    const isStudentEmail = looksLikeEmail && cleanName.toLowerCase().endsWith(studentEmailSuffix);
+    const adminAliases = Array.isArray(cfg.ADMIN_ALIASES) ? cfg.ADMIN_ALIASES : [];
+    const isAdminAlias = adminAliases.some(
       (alias) => normalizeText(alias) === normalizeText(cleanName)
     );
+    const adminEmail =
+      looksLikeEmail && !isStudentEmail
+        ? cleanName
+        : isAdminAlias
+          ? String(cfg.ADMIN_EMAIL || "").trim()
+          : "";
 
-    if (isAdminAlias) {
+    if (adminEmail) {
       const { data, error } = await client.auth.signInWithPassword({
-        email: cfg.ADMIN_EMAIL,
+        email: adminEmail,
         password: cleanPass
       });
       if (error || !data?.user) {
-        throw new Error("Sai mật khẩu Quản trị viên hoặc tài khoản chưa được tạo trên Supabase Auth!");
+        throw new Error("Email hoặc mật khẩu không chính xác!");
       }
       const user = await loadUserProfile(client, data.user);
       if (user.role !== "admin") {
@@ -311,8 +377,11 @@
   async function changePassword(newPassword) {
     const client = getClient();
     const clean = String(newPassword || "").trim();
-    if (clean.length < 6) {
-      throw new Error("Mật khẩu mới phải có ít nhất 6 ký tự.");
+    if (clean.length < 8) {
+      throw new Error("Mật khẩu mới phải có ít nhất 8 ký tự.");
+    }
+    if (!/[A-Za-z]/.test(clean) || !/\d/.test(clean)) {
+      throw new Error("Mật khẩu mới phải gồm cả chữ và số.");
     }
     const { error } = await client.auth.updateUser({ password: clean });
     if (error) throw new Error(error.message);

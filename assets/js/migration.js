@@ -96,7 +96,7 @@
    * @param {boolean} options.includeDefaultStudents - Có nhập danh sách mặc định 4.324 SV nếu chưa có trên Supabase không
    * @param {function} options.onProgress - Callback (percent, message)
    */
-  async function runMigration({ includeDefaultStudents = true, onProgress = () => {} } = {}) {
+  async function runMigration({ includeDefaultStudents = false, onProgress = () => {} } = {}) {
     const svc = window.SupabaseService;
     if (!svc) throw new Error("SupabaseService chưa được nạp.");
     const user = svc.getCurrentUser();

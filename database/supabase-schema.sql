@@ -672,11 +672,8 @@ BEGIN
 END $$;
 
 -- ============================================================================
--- 8. TỰ ĐỘNG CẤP QUYỀN ADMIN NẾU TÀI KHOẢN admin@diemdanh.tkt ĐÃ TỒN TẠI
+-- 8. CẤP QUYỀN ADMIN
+-- Không nhúng email quản trị vào mã nguồn công khai. Chạy thủ công trong
+-- SQL Editor sau khi đã tạo user trên Supabase Auth:
+--   SELECT public.set_single_admin('email-quan-tri-cua-ban@example.com', 'Tên hiển thị');
 -- ============================================================================
-DO $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM auth.users WHERE lower(email) = 'admin@diemdanh.tkt') THEN
-    PERFORM public.set_single_admin('admin@diemdanh.tkt', 'Phan Văn Thiệt');
-  END IF;
-END $$;

@@ -24,3 +24,11 @@ Thumbs.db
 *.zip
 .env
 .vscode/
+
+# Secrets & dữ liệu cá nhân (KHÔNG commit)
+*.pem
+*.key
+*.jks
+*.keystore
+assets/js/students_data.local.js
+private/

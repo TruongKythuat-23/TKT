@@ -121,13 +121,27 @@ class MainActivity : AppCompatActivity(), NfcAdapter.ReaderCallback {
         }
     }
 
+    private fun isValidServerUrl(url: String): Boolean =
+        url.startsWith("http://") || url.startsWith("https://")
+
+    private fun HttpURLConnection.applySecurityHeaders() {
+        if (BuildConfig.NFC_BRIDGE_TOKEN.isNotBlank()) {
+            setRequestProperty("X-Bridge-Token", BuildConfig.NFC_BRIDGE_TOKEN)
+        }
+    }
+
     private fun testHealth(baseUrl: String) {
+        if (!isValidServerUrl(baseUrl)) {
+            tvNfcStatus.text = "❌ URL không hợp lệ (chỉ chấp nhận http:// hoặc https://)."
+            return
+        }
         executor.execute {
             try {
                 val conn = (URL("$baseUrl/health").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 4000
                     readTimeout = 4000
+                    applySecurityHeaders()
                 }
                 val code = conn.responseCode
                 conn.disconnect()
@@ -147,6 +161,12 @@ class MainActivity : AppCompatActivity(), NfcAdapter.ReaderCallback {
     }
 
     private fun sendScanToBridge(baseUrl: String, uid: String, ndefText: String) {
+        if (!isValidServerUrl(baseUrl)) {
+            runOnUiThread {
+                tvLastCard.text = "❌ URL không hợp lệ (chỉ chấp nhận http:// hoặc https://)."
+            }
+            return
+        }
         executor.execute {
             try {
                 val payload = JSONObject().apply {
@@ -161,6 +181,7 @@ class MainActivity : AppCompatActivity(), NfcAdapter.ReaderCallback {
                     doOutput = true
                     connectTimeout = 4000
                     readTimeout = 4000
+                    applySecurityHeaders()
                 }
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
                     writer.write(payload)

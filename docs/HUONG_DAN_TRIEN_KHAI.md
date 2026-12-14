@@ -4,15 +4,15 @@
 - [index.html](../index.html): Entry duy nhất của web (nằm ở thư mục gốc để tương thích GitHub Pages `/root`). File `diem_danh.html` trùng 100% với `index.html` đã được loại bỏ.
 - [assets/css/diem_danh.css](../assets/css/diem_danh.css): Giao diện Excel (giữ nguyên màu sắc, font, responsive).
 - [assets/img/hutech-tkt-logo.jpg](../assets/img/hutech-tkt-logo.jpg): Logo Trường Kỹ thuật HUTECH.
-- [assets/js/students_data.js](../assets/js/students_data.js): Dữ liệu mặc định 4.324 sinh viên (dùng làm nguồn cho công cụ Migration).
-- [assets/js/supabase-config.js](../assets/js/supabase-config.js): Cấu hình `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `ADMIN_EMAIL` (không chứa `service_role` key hay mật khẩu).
+- [assets/js/students_data.js](../assets/js/students_data.js): ĐÃ GỠ dữ liệu 4.324 sinh viên (họ tên/MSSV/ngày sinh) để tránh lộ thông tin cá nhân trên web công khai; nhập danh sách qua Excel ở trang Quản trị.
+- [assets/js/supabase-config.js](../assets/js/supabase-config.js): Cấu hình `SUPABASE_URL`, `SUPABASE_ANON_KEY` (không chứa `service_role` key, email admin hay mật khẩu).
 - [assets/js/supabase-service.js](../assets/js/supabase-service.js): Lớp dịch vụ Supabase Auth, phân trang dữ liệu (>1.000 dòng), Storage private + Signed URL, Realtime đồng bộ & tự động tải lại khi kết nối lại.
 - [assets/js/migration.js](../assets/js/migration.js): Công cụ sao lưu 6 nhóm `localStorage` và chuyển dữ liệu idempotent lên Supabase.
 - [assets/js/ocr-upload.js](../assets/js/ocr-upload.js), [qr-attendance.js](../assets/js/qr-attendance.js), [nfc-attendance.js](../assets/js/nfc-attendance.js): Upload chứng nhận OCR, điểm danh QR và NFC.
 - [database/supabase-schema.sql](../database/supabase-schema.sql): Toàn bộ SQL tạo bảng, khóa ngoại, index, trigger, RPC, RLS policies, Storage bucket & policies, và Realtime. [supabase-nfc-migration.sql](../database/supabase-nfc-migration.sql): SQL gán thẻ NFC.
 - `backend/`: Server Python CV AI (`batch_upload_server.py`, `batch_algorithms.py`, cổng 5055) và NFC Bridge (`nfc_bridge_server.py`, cổng 5056), kèm `requirements.txt`.
 - `scripts/`: File `.bat` khởi động server (`start_python_server.bat`, `start_nfc_server.bat`) và `setup_adb_reverse.bat`.
-- `docs/`: Tài liệu hướng dẫn (file này và `HUONG_DAN_NFC.md`).
+- `docs/`: Tài liệu hướng dẫn (file này, `HUONG_DAN_NFC.md` và `SECURITY.md`).
 - `android/android-nfc-reader/`: App Android đọc thẻ NFC.
 
 ---
@@ -20,6 +20,7 @@
 ## 2. Thiết lập Cơ sở dữ liệu, RLS & Storage trên Supabase
 1. Tạo project mới trên [Supabase](https://supabase.com).
 2. Vào **SQL Editor** -> dán toàn bộ nội dung file [supabase-schema.sql](../database/supabase-schema.sql) và nhấn **Run**.
+   - Sau đó chạy tiếp [supabase-security-hardening.sql](../database/supabase-security-hardening.sql) để thu hồi quyền `anon`, chống dò MSSV và chống tự nâng quyền.
 3. Script sẽ tự động tạo:
    - 9 bảng: `profiles`, `classes`, `students`, `attendance_sessions`, `attendance_records`, `attendance_archives`, `certificates`, `support_messages`, `activity_logs`.
    - RLS bật trên toàn bộ 9 bảng.
@@ -32,10 +33,10 @@
 
 ## 3. Hướng dẫn tạo tài khoản Quản trị viên duy nhất
 1. Vào **Supabase Dashboard -> Authentication -> Users -> Add user -> Create new user**.
-2. Nhập Email trùng với `ADMIN_EMAIL` trong [supabase-config.js](../assets/js/supabase-config.js) (mặc định `admin@diemdanh.tkt`) và đặt mật khẩu mạnh -> tích chọn **Auto Confirm User**.
+2. Nhập email quản trị của bạn (email đã tạo trong Supabase Auth) và đặt mật khẩu mạnh -> tích chọn **Auto Confirm User**. Email quản trị không còn được nhúng trong mã nguồn; khi đăng nhập, gõ trực tiếp email đó vào ô "Họ và tên".
 3. Mở **SQL Editor** và chạy lệnh sau để cấp quyền admin duy nhất phía server:
    ```sql
-   SELECT public.set_single_admin('admin@diemdanh.tkt', 'Phan Văn Thiệt');
+   SELECT public.set_single_admin('email-quan-tri-cua-ban@example.com', 'Tên hiển thị');
    ```
 4. Không ai có thể tự nâng quyền qua frontend vì `profiles.role` bị khóa bởi RLS và trigger `handle_new_user()` luôn gán `role = 'student'`.
 
@@ -51,7 +52,7 @@
   - **Rủi ro**: MSSV thường có thể bị bạn bè cùng lớp biết hoặc đoán được. Nếu giữ MSSV làm mật khẩu lâu dài, người khác biết cả Họ tên + MSSV có thể đăng nhập xem giấy chứng nhận hoặc nhắn tin hỗ trợ.
   - **Biện pháp đã tích hợp**:
     1. Bảng `profiles` có cờ `must_change_password = true` cho tài khoản sinh viên mới kích hoạt.
-    2. Nút **🔑 Đổi mật khẩu** trên thanh công cụ cho phép sinh viên đặt mật khẩu riêng (>= 6 ký tự) qua `supabase.auth.updateUser()`.
+    2. Nút **🔑 Đổi mật khẩu** trên thanh công cụ cho phép sinh viên đặt mật khẩu riêng (>= 8 ký tự, có chữ và số) qua `supabase.auth.updateUser()`.
     3. RLS đảm bảo mỗi sinh viên chỉ đọc được dữ liệu của chính `mssv` của mình (`public.current_user_mssv()`), không thể truy cập danh sách hay chứng nhận của sinh viên khác.
 
 ---
@@ -87,7 +88,7 @@
 
 ## 8. Báo cáo kiểm thử
 - **Đã kiểm tra trực tiếp trên mã nguồn cục bộ**:
-  - Đối chiếu `assets/js/students_data.js`: 4.324 hồ sơ sinh viên, 4.324 MSSV duy nhất, 102 lớp.
+  - `assets/js/students_data.js`: đã được gỡ dữ liệu cá nhân (trước đây chứa 4.324 hồ sơ) để tránh lộ họ tên/MSSV/ngày sinh khi deploy công khai.
   - Kiểm tra không còn mật khẩu admin hardcode (`bchdoanhoiTKT`) hay `localStorage` làm kho dữ liệu chính trong `index.html`.
   - Kiểm tra `index.html` là entry duy nhất, tất cả đường dẫn script tương đối tương thích GitHub Pages.
 - **Checklist 16 kịch bản kiểm thử thực tế trên Supabase** (cần thực hiện sau khi điền `SUPABASE_URL` & `SUPABASE_ANON_KEY` thật):

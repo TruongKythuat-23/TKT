@@ -14,11 +14,10 @@
     SUPABASE_URL: "https://mgcfuzkwnmadaevbzsow.supabase.co",
     SUPABASE_ANON_KEY: "sb_publishable_Dd1vNOcm5qUi7aeTkpJa4Q_KMM3sosd",
 
-    // Email của tài khoản Quản trị viên duy nhất đã tạo trong Supabase Auth
-    ADMIN_EMAIL: "admin@diemdanh.tkt",
-    ADMIN_DISPLAY_NAME: "Phan Văn Thiệt",
-    // Các tên đăng nhập hợp lệ ở ô "Họ và tên" để ánh xạ sang ADMIN_EMAIL
-    ADMIN_ALIASES: ["PhanVanThiet", "Phan Văn Thiệt", "admin@diemdanh.tkt"],
+    // Email quản trị KHÔNG được nhúng vào mã nguồn công khai nữa.
+    // Quản trị viên đăng nhập bằng cách nhập trực tiếp email của mình.
+    ADMIN_EMAIL: "",
+    ADMIN_ALIASES: [],
 
     // Tên miền nội bộ dùng để ánh xạ MSSV -> Email Supabase Auth (<mssv>@student.diemdanh.tkt)
     STUDENT_EMAIL_DOMAIN: "student.diemdanh.tkt",

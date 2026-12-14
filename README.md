@@ -25,14 +25,16 @@ DiemdanhTKT/
 │   └── requirements.txt
 ├── database/
 │   ├── supabase-schema.sql          # Tạo bảng, RLS, Storage bucket, Realtime
-│   └── supabase-nfc-migration.sql   # Bảng gán thẻ NFC
+│   ├── supabase-nfc-migration.sql   # Bảng gán thẻ NFC
+│   └── supabase-security-hardening.sql # Siết quyền anon, chống dò ID, chống nâng quyền
 ├── scripts/                    # File .bat khởi động (chạy từ thư mục gốc dự án)
 │   ├── start_python_server.bat # Chạy CV AI Server (5055)
 │   ├── start_nfc_server.bat    # Chạy NFC Bridge Server (5056)
 │   └── setup_adb_reverse.bat   # adb reverse 5056 cho app Android
 ├── docs/
 │   ├── HUONG_DAN_TRIEN_KHAI.md # Triển khai Supabase + GitHub Pages
-│   └── HUONG_DAN_NFC.md        # Hướng dẫn điểm danh NFC
+│   ├── HUONG_DAN_NFC.md        # Hướng dẫn điểm danh NFC
+│   └── SECURITY.md            # Các lớp bảo mật & checklist triển khai
 └── android/android-nfc-reader/ # App Android đọc thẻ NFC
 ```
 
