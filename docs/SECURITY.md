@@ -26,6 +26,12 @@ chống dò MSSV/ID của người khác.
   đọc file trong thư mục mang MSSV của mình.
 - **Khôi phục mật khẩu do admin thực hiện** qua RPC `admin_reset_student_password`:
   chỉ admin gọi được, đặt mật khẩu về MSSV, bắt buộc đổi lại và thu hồi phiên cũ.
+- **Điểm danh bằng Mã QR** (`database/supabase-qr-attendance.sql`): bảng
+  `qr_attendance_sessions`/`qr_attendance_submissions` bật RLS, chỉ admin đọc/ghi
+  trực tiếp. Người quét QR (chưa đăng nhập) chỉ gọi được 2 RPC giới hạn
+  `qr_checkin_info` và `qr_checkin_submit`; token ngẫu nhiên 128-bit, chỉ sống
+  2 phút, tối đa 300 lượt/phiên. Việc ghi điểm danh chính thức chỉ xảy ra khi
+  admin gọi `qr_confirm_session` (kiểm tra `is_admin()` phía server).
 
 ### 1.2. Web frontend
 
@@ -106,6 +112,7 @@ Nếu không đặt token, server chỉ phục vụ request từ chính máy (lo
 - [ ] Chạy `database/supabase-schema.sql`.
 - [ ] Chạy `database/supabase-nfc-migration.sql`.
 - [ ] Chạy `database/supabase-security-hardening.sql`.
+- [ ] Chạy `database/supabase-qr-attendance.sql` nếu dùng điểm danh bằng Mã QR (chạy sau hardening).
 - [ ] Chạy `database/supabase-admin-reset-password.sql` (chức năng admin khôi phục mật khẩu).
 - [ ] Kiểm tra kết quả cuối file: mọi bảng `rowsecurity = true`, không còn
       policy cho `anon`.

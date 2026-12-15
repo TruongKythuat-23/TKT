@@ -20,6 +20,8 @@
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <!-- Hỗ trợ quét mã QR bằng Camera -->
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <!-- Hỗ trợ tạo mã QR cho phiên điểm danh -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
   <!-- Dữ liệu sinh viên mặc định đã được gỡ khỏi gói công khai vì chứa thông tin cá nhân.
        Nhập danh sách qua Excel ở trang Quản trị (xem docs/SECURITY.md). -->
   <!-- Cấu hình & Dịch vụ Supabase -->
@@ -28,6 +30,7 @@
   <script src="assets/js/migration.js"></script>
   <script src="assets/js/ocr-upload.js"></script>
   <script src="assets/js/qr-attendance.js"></script>
+  <script src="assets/js/qr-session.js"></script>
   <script src="assets/js/nfc-attendance.js"></script>
 </head>
 <body>
@@ -159,6 +162,7 @@
       let activeTab = "home";
       let isQrScannerOpen = false;
       let isNfcScannerOpen = false;
+      let isQrSessionOpen = false;
       let selectedChatMssv = null;
       let attendanceFilter = "";
       let attendanceArchiveName = "Điểm danh";
@@ -442,6 +446,8 @@
       });
 
       btnLogout.addEventListener("click", async () => {
+        window.QrSessionAttendance?.stop();
+        isQrSessionOpen = false;
         await window.SupabaseService.logout();
         currentUser = null;
         activeTab = "home";
@@ -622,6 +628,10 @@
           isNfcScannerOpen = false;
           window.NfcAttendance?.stop();
         }
+        if (isQrSessionOpen) {
+          isQrSessionOpen = false;
+          window.QrSessionAttendance?.stop();
+        }
         // Hủy các vòng tải ảnh nền của trang Tra cứu để không làm nặng khi chuyển menu.
         certCleanupRenderToken += 1;
         activeTab = tabId;
@@ -731,7 +741,7 @@
 
       // === 2. ĐIỂM DANH (ADMIN) ===
       function renderAdminAttendance(ws) {
-        if (isQrScannerOpen || isNfcScannerOpen) return;
+        if (isQrScannerOpen || isNfcScannerOpen || isQrSessionOpen) return;
         updateFormulaBar("B2", `=DIEM_DANH(UPLOAD_DANH_SACH, QUET_SUNG_MSSV, RESET_LUU_BAN_SAO)`);
         const students = getAttendanceList();
         const isCustomList = hasCustomAttendanceList();
@@ -747,11 +757,35 @@
           );
         });
 
+        // Người đã điểm danh nhưng không có trong danh sách điểm danh hiện tại
+        // (ví dụ sinh viên Khoa khác quét mã QR). Vẫn hiển thị và lưu vào bản sao,
+        // nhưng KHÔNG tạo tài khoản/hồ sơ sinh viên mới.
+        const knownMssv = new Set(students.map((s) => String(s.mssv || "").trim()));
+        const outsideRecords = Object.entries(attendance)
+          .filter(([mssv]) => !knownMssv.has(String(mssv || "").trim()))
+          .map(([mssv, rec]) => ({
+            mssv,
+            name: rec.name || "(không rõ)",
+            lop: rec.lop || "",
+            date: rec.date || "",
+            time: rec.time || "",
+            rec
+          }))
+          .filter(
+            (item) =>
+              !q ||
+              normalizeText(item.name).includes(q) ||
+              normalizeText(item.mssv).includes(q) ||
+              normalizeText(item.lop).includes(q)
+          );
+
         const checkedCount = Object.keys(attendance).length;
+        const outsideCount = Object.keys(attendance).filter((mssv) => !knownMssv.has(String(mssv || "").trim())).length;
+        const checkedInListCount = Math.max(0, checkedCount - outsideCount);
 
         ws.innerHTML = `
           <div class="panel-header">
-            <h2 class="panel-title">✅ Điểm Danh Sinh Viên (${checkedCount}/${students.length})</h2>
+            <h2 class="panel-title">✅ Điểm Danh Sinh Viên (${checkedInListCount}/${students.length})${outsideCount ? ` • ${outsideCount} ngoài danh sách` : ""}</h2>
             <div class="toolbar-row" style="width:100%;">
               <label class="btn-excel btn-excel-primary" for="upload-attendance-file" style="cursor:pointer;">
                 📤 Upload danh sách điểm danh mới
@@ -781,6 +815,7 @@
               <button id="btn-checkin" class="btn-excel btn-excel-primary" type="button">Check in</button>
               <button id="btn-qr-checkin" class="btn-excel btn-excel-secondary" type="button" style="border-color:var(--excel-green); color:var(--excel-green-dark); font-weight:700;">📷 Quét QR</button>
               <button id="btn-nfc-checkin" class="btn-excel btn-excel-secondary" type="button" style="border-color:#2563eb; color:#1d4ed8; font-weight:700;">📶 Quét NFC</button>
+              <button id="btn-qr-session" class="btn-excel btn-excel-secondary" type="button" style="border-color:#7c3aed; color:#6d28d9; font-weight:700;">🧾 Mã QR</button>
               <input id="attendance-search-input" class="excel-input" style="margin-left:auto; min-width:220px;" type="text" value="${escapeHtml(attendanceFilter)}" placeholder="Lọc nhanh tên / MSSV / lớp..." />
             </div>
             <div id="checkin-feedback">
@@ -816,6 +851,25 @@
               </thead>
               <tbody>
                 ${
+                  outsideRecords
+                    .map(
+                      (item) => `
+                      <tr style="background:#fffbeb;">
+                        <td class="row-num-cell" title="Ngoài danh sách điểm danh">+</td>
+                        <td><strong>${escapeHtml(item.mssv)}</strong></td>
+                        <td>
+                          ${escapeHtml(item.name)}
+                          <span class="status-pill" style="background:#fef3c7; color:#92400e; font-size:11px;">Ngoài danh sách</span>
+                        </td>
+                        <td>${escapeHtml(item.lop || "-")}</td>
+                        <td><span class="status-pill status-ok">Đã điểm danh</span></td>
+                        <td>${escapeHtml(item.date || "-")}</td>
+                        <td>${escapeHtml(item.time || "-")}</td>
+                      </tr>`
+                    )
+                    .join("")
+                }
+                ${
                   filtered.slice(0, 300).map((s, idx) => {
                     const rec = attendance[s.mssv];
                     return `
@@ -838,7 +892,7 @@
                   }).join("")
                 }
                 ${
-                  filtered.length === 0
+                  filtered.length === 0 && outsideRecords.length === 0
                     ? `<tr><td colspan="7" style="text-align:center; padding:20px; color:var(--text-muted);">Không có dữ liệu phù hợp.</td></tr>`
                     : ""
                 }
@@ -972,6 +1026,20 @@
             }
           });
         });
+        document.getElementById("btn-qr-session")?.addEventListener("click", () => {
+          if (!window.QrSessionAttendance) return;
+          isQrSessionOpen = true;
+          window.QrSessionAttendance.startQrSessionView({
+            ws,
+            getAttendance,
+            getStudents: getAttendanceList,
+            formatDateTimeNow,
+            onExit: () => {
+              isQrSessionOpen = false;
+              renderAdminAttendance(ws);
+            }
+          });
+        });
         mssvInput.addEventListener("keydown", (e) => {
           if (e.key === "Enter") {
             e.preventDefault();
@@ -1008,7 +1076,7 @@
                   Bạn có chắc chắn muốn <strong>Reset &amp; Lưu bản sao</strong> phiên điểm danh hiện tại?
                 </p>
                 <p style="font-size:13px; color:var(--text-muted); margin-bottom:18px;">
-                  Tên bản sao: <strong>${escapeHtml(finalFileName)}</strong> • Đã điểm danh: <strong>${checkedCount}/${students.length}</strong> sinh viên.
+                  Tên bản sao: <strong>${escapeHtml(finalFileName)}</strong> • Đã điểm danh: <strong>${checkedInListCount}/${students.length}</strong> sinh viên${outsideCount ? ` (+${outsideCount} ngoài danh sách vẫn được lưu)` : ""}.
                 </p>
                 <div style="display:flex; justify-content:center; gap:12px;">
                   <button id="modal-confirm-reset" type="button" class="btn-excel btn-excel-primary">Xác nhận</button>

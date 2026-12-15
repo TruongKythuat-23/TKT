@@ -2,14 +2,15 @@
 
 ## 1. Cấu trúc tệp dự án
 - [index.html](../index.html): Entry duy nhất của web (nằm ở thư mục gốc để tương thích GitHub Pages `/root`). File `diem_danh.html` trùng 100% với `index.html` đã được loại bỏ.
+- [qr-checkin.html](../qr-checkin.html): Trang công khai mở khi sinh viên quét mã QR phiên điểm danh (nhập Họ và tên, MSSV, Lớp).
 - [assets/css/diem_danh.css](../assets/css/diem_danh.css): Giao diện Excel (giữ nguyên màu sắc, font, responsive).
 - [assets/img/hutech-tkt-logo.jpg](../assets/img/hutech-tkt-logo.jpg): Logo Trường Kỹ thuật HUTECH.
 - [assets/js/students_data.js](../assets/js/students_data.js): ĐÃ GỠ dữ liệu 4.324 sinh viên (họ tên/MSSV/ngày sinh) để tránh lộ thông tin cá nhân trên web công khai; nhập danh sách qua Excel ở trang Quản trị.
 - [assets/js/supabase-config.js](../assets/js/supabase-config.js): Cấu hình `SUPABASE_URL`, `SUPABASE_ANON_KEY` (không chứa `service_role` key, email admin hay mật khẩu).
 - [assets/js/supabase-service.js](../assets/js/supabase-service.js): Lớp dịch vụ Supabase Auth, phân trang dữ liệu (>1.000 dòng), Storage private + Signed URL, Realtime đồng bộ & tự động tải lại khi kết nối lại.
 - [assets/js/migration.js](../assets/js/migration.js): Công cụ sao lưu 6 nhóm `localStorage` và chuyển dữ liệu idempotent lên Supabase.
-- [assets/js/ocr-upload.js](../assets/js/ocr-upload.js), [qr-attendance.js](../assets/js/qr-attendance.js), [nfc-attendance.js](../assets/js/nfc-attendance.js): Upload chứng nhận OCR, điểm danh QR và NFC.
-- [database/supabase-schema.sql](../database/supabase-schema.sql): Toàn bộ SQL tạo bảng, khóa ngoại, index, trigger, RPC, RLS policies, Storage bucket & policies, và Realtime. [supabase-nfc-migration.sql](../database/supabase-nfc-migration.sql): SQL gán thẻ NFC.
+- [assets/js/ocr-upload.js](../assets/js/ocr-upload.js), [qr-attendance.js](../assets/js/qr-attendance.js), [qr-session.js](../assets/js/qr-session.js), [qr-checkin.js](../assets/js/qr-checkin.js), [nfc-attendance.js](../assets/js/nfc-attendance.js): Upload chứng nhận OCR, điểm danh QR (quét thẻ), tạo mã QR phiên điểm danh, form quét QR trên điện thoại và NFC.
+- [database/supabase-schema.sql](../database/supabase-schema.sql): Toàn bộ SQL tạo bảng, khóa ngoại, index, trigger, RPC, RLS policies, Storage bucket & policies, và Realtime. [supabase-nfc-migration.sql](../database/supabase-nfc-migration.sql): SQL gán thẻ NFC. [supabase-qr-attendance.sql](../database/supabase-qr-attendance.sql): SQL cho phiên điểm danh bằng mã QR.
 - `backend/`: Server Python CV AI (`batch_upload_server.py`, `batch_algorithms.py`, cổng 5055) và NFC Bridge (`nfc_bridge_server.py`, cổng 5056), kèm `requirements.txt`.
 - `scripts/`: File `.bat` khởi động server (`start_python_server.bat`, `start_nfc_server.bat`) và `setup_adb_reverse.bat`.
 - `docs/`: Tài liệu hướng dẫn (file này, `HUONG_DAN_NFC.md` và `SECURITY.md`).
@@ -21,6 +22,7 @@
 1. Tạo project mới trên [Supabase](https://supabase.com).
 2. Vào **SQL Editor** -> dán toàn bộ nội dung file [supabase-schema.sql](../database/supabase-schema.sql) và nhấn **Run**.
    - Sau đó chạy tiếp [supabase-security-hardening.sql](../database/supabase-security-hardening.sql) để thu hồi quyền `anon`, chống dò MSSV và chống tự nâng quyền.
+   - Nếu dùng điểm danh bằng **Mã QR** (trang `qr-checkin.html`), chạy thêm [supabase-qr-attendance.sql](../database/supabase-qr-attendance.sql). Lưu ý: chạy file QR này **sau** file hardening để RPC công khai của trang quét QR còn quyền `anon`; nếu chạy lại hardening sau đó, hãy chạy lại file QR.
 3. Script sẽ tự động tạo:
    - 9 bảng: `profiles`, `classes`, `students`, `attendance_sessions`, `attendance_records`, `attendance_archives`, `certificates`, `support_messages`, `activity_logs`.
    - RLS bật trên toàn bộ 9 bảng.
