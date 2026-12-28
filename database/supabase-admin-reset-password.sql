@@ -78,5 +78,6 @@ BEGIN
 END;
 $$;
 
+GRANT USAGE ON SCHEMA public TO authenticated;
 REVOKE ALL ON FUNCTION public.admin_reset_student_password(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_reset_student_password(text) TO authenticated;

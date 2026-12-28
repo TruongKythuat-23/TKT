@@ -762,7 +762,26 @@
     const client = getClient();
     const clean = String(mssv || "").trim();
     if (!clean) throw new Error("MSSV không hợp lệ.");
-    const { data, error } = await client.rpc("admin_reset_student_password", { p_mssv: clean });
+
+    // Đảm bảo phiên Supabase Auth (JWT authenticated) còn hiệu lực trước khi gọi RPC.
+    let { data: sessData } = await client.auth.getSession();
+    let session = sessData?.session || null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!session || (session.expires_at && session.expires_at - nowSec < 60)) {
+      const { data: refreshed } = await client.auth.refreshSession();
+      session = refreshed?.session || null;
+    }
+    if (!session) {
+      throw new Error("Phiên đăng nhập quản trị đã hết hạn. Vui lòng đăng xuất và đăng nhập lại bằng tài khoản Admin.");
+    }
+
+    let { data, error } = await client.rpc("admin_reset_student_password", { p_mssv: clean });
+    if (error && /permission denied/i.test(String(error.message || ""))) {
+      const { data: refreshed2 } = await client.auth.refreshSession();
+      if (refreshed2?.session) {
+        ({ data, error } = await client.rpc("admin_reset_student_password", { p_mssv: clean }));
+      }
+    }
     if (error) throw new Error("Lỗi khôi phục mật khẩu: " + error.message);
     if (!data || data.ok === false) {
       throw new Error(data?.reason || "Không thể khôi phục mật khẩu.");
