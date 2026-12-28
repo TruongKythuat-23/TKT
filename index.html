@@ -2894,7 +2894,7 @@
               `
               <div style="display:flex; flex-direction:column; gap:14px;">
                 <p style="font-size:14px; margin:0; line-height:1.5;">
-                  Bạn có chắc chắn muốn xóa hình ảnh <strong>${escapeHtml(certLabel)}</strong> của <strong>${escapeHtml(selectedStudent?.hoTen || selectedStudent?.mssv || "")}</strong>?
+                  Bạn có chắc chắn muốn xóa hình ảnh <strong>${escapeHtml(certLabel)}</strong> của <strong>${escapeHtml(foundStu?.hoTen || foundStu?.name || foundStu?.mssv || "")}</strong>?
                 </p>
                 <div class="toolbar-row" style="justify-content:flex-end; gap:8px;">
                   <button id="del-single-cert-cancel" type="button" class="btn-excel btn-excel-secondary">Hủy bỏ</button>
