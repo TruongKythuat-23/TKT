@@ -2884,16 +2884,37 @@
         });
 
         ws.querySelectorAll(".btn-del-cert").forEach((delBtn) => {
-          delBtn.addEventListener("click", async () => {
+          delBtn.addEventListener("click", () => {
             const idx = Number(delBtn.dataset.idx);
             const targetCert = stuCerts[idx];
             if (!targetCert) return;
-            try {
-              await window.SupabaseService.deleteCertificate(targetCert);
-              renderAdminLookup(ws);
-            } catch (err) {
-              alert("Lỗi xóa giấy chứng nhận: " + err.message);
-            }
+            const certLabel = targetCert.fileName || targetCert.name || "hình ảnh này";
+            openModal(
+              "Xác nhận xóa hình ảnh",
+              `
+              <div style="display:flex; flex-direction:column; gap:14px;">
+                <p style="font-size:14px; margin:0; line-height:1.5;">
+                  Bạn có chắc chắn muốn xóa hình ảnh <strong>${escapeHtml(certLabel)}</strong> của <strong>${escapeHtml(selectedStudent?.hoTen || selectedStudent?.mssv || "")}</strong>?
+                </p>
+                <div class="toolbar-row" style="justify-content:flex-end; gap:8px;">
+                  <button id="del-single-cert-cancel" type="button" class="btn-excel btn-excel-secondary">Hủy bỏ</button>
+                  <button id="del-single-cert-confirm" type="button" class="btn-excel btn-excel-danger">Xác nhận</button>
+                </div>
+              </div>
+              `
+            );
+            document.getElementById("del-single-cert-cancel")?.addEventListener("click", () => {
+              appModal.classList.add("hidden");
+            });
+            document.getElementById("del-single-cert-confirm")?.addEventListener("click", async () => {
+              appModal.classList.add("hidden");
+              try {
+                await window.SupabaseService.deleteCertificate(targetCert);
+                renderAdminLookup(ws);
+              } catch (err) {
+                alert("Lỗi xóa giấy chứng nhận: " + err.message);
+              }
+            });
           });
         });
 
