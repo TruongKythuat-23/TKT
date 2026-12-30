@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="DiemdanhTKT - Đầu đọc thẻ NFC"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:textColor="#166534"
+        android:layout_marginBottom="12dp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="URL NFC Bridge Server (ADB: http://127.0.0.1:5056 hoặc IP LAN):"
+        android:textSize="13sp"
+        android:layout_marginBottom="6dp" />
+
+    <EditText
+        android:id="@+id/edtServerUrl"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="http://127.0.0.1:5056"
+        android:inputType="textUri"
+        android:text="http://127.0.0.1:5056"
+        android:layout_marginBottom="10dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginBottom="16dp">
+
+        <Button
+            android:id="@+id/btnSaveUrl"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Lưu URL" />
+
+        <Button
+            android:id="@+id/btnTestConnection"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="8dp"
+            android:text="Kiểm tra kết nối" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvNfcStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#F1F5F9"
+        android:padding="14dp"
+        android:text="Sẵn sàng. Hãy chạm thẻ NFC vào mặt lưng điện thoại..."
+        android:textSize="15sp"
+        android:layout_marginBottom="12dp" />
+
+    <TextView
+        android:id="@+id/tvLastCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#ECFDF5"
+        android:padding="14dp"
+        android:text="Chưa có thẻ nào được quét."
+        android:textSize="14sp"
+        android:textColor="#065F46" />
+
+</LinearLayout>

@@ -1,0 +1,357 @@
+// ES3-compatible helpers for Adobe Illustrator ExtendScript
+
+function jsonEscape(str) {
+    if (str === null || str === undefined) return "";
+    var s = String(str);
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+        var c = s.charAt(i);
+        var code = s.charCodeAt(i);
+        if (c === '\\') out += '\\\\';
+        else if (c === '"') out += '\\"';
+        else if (c === '\n') out += '\\n';
+        else if (c === '\r') out += '\\r';
+        else if (c === '\t') out += '\\t';
+        else if (code < 32) {
+            var hex = code.toString(16);
+            while (hex.length < 4) hex = '0' + hex;
+            out += '\\u' + hex;
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+function jsonStringify(val) {
+    if (val === null || val === undefined) return "null";
+    var t = typeof val;
+    if (t === "number") {
+        return isFinite(val) ? String(val) : "null";
+    }
+    if (t === "boolean") {
+        return val ? "true" : "false";
+    }
+    if (t === "string") {
+        return '"' + jsonEscape(val) + '"';
+    }
+    if (val instanceof Array) {
+        var arrItems = [];
+        for (var i = 0; i < val.length; i++) {
+            arrItems.push(jsonStringify(val[i]));
+        }
+        return "[" + arrItems.join(",") + "]";
+    }
+    if (t === "object") {
+        var objItems = [];
+        for (var k in val) {
+            if (val.hasOwnProperty(k)) {
+                objItems.push('"' + jsonEscape(k) + '":' + jsonStringify(val[k]));
+            }
+        }
+        return "{" + objItems.join(",") + "}";
+    }
+    return "null";
+}
+
+function jsonParse(str) {
+    if (!str || str === "") return null;
+    return eval("(" + str + ")");
+}
+
+function getLayerPath(item) {
+    var parts = [];
+    var cur = item.parent;
+    while (cur && cur.typename !== "Document") {
+        if (cur.typename === "Layer") {
+            parts.unshift(cur.name);
+        }
+        cur = cur.parent;
+    }
+    return parts.join("/");
+}
+
+function colorToRgbArray(color) {
+    if (!color) return [0, 0, 0];
+    try {
+        if (color.typename === "RGBColor") {
+            return [Math.round(color.red), Math.round(color.green), Math.round(color.blue)];
+        }
+        if (color.typename === "GrayColor") {
+            var v = Math.round(255 * (1 - color.gray / 100));
+            return [v, v, v];
+        }
+        if (color.typename === "CMYKColor") {
+            var c = color.cyan / 100;
+            var m = color.magenta / 100;
+            var y = color.yellow / 100;
+            var k = color.black / 100;
+            var r = Math.round(255 * (1 - c) * (1 - k));
+            var g = Math.round(255 * (1 - m) * (1 - k));
+            var b = Math.round(255 * (1 - y) * (1 - k));
+            return [r, g, b];
+        }
+        if (color.typename === "SpotColor" && color.spot) {
+            return colorToRgbArray(color.spot.color);
+        }
+    } catch (e) {}
+    return [0, 0, 0];
+}
+
+function rgbToHex(rgb) {
+    function toHex(n) {
+        var h = Math.max(0, Math.min(255, Math.round(n))).toString(16);
+        return h.length === 1 ? "0" + h : h;
+    }
+    return "#" + toHex(rgb[0]) + toHex(rgb[1]) + toHex(rgb[2]);
+}
+
+function justificationToString(just) {
+    try {
+        if (just === Justification.LEFT) return "LEFT";
+        if (just === Justification.CENTER) return "CENTER";
+        if (just === Justification.RIGHT) return "RIGHT";
+        if (just === Justification.FULLJUSTIFYLASTLINELEFT) return "FULLJUSTIFYLASTLINELEFT";
+        if (just === Justification.FULLJUSTIFYLASTLINECENTER) return "FULLJUSTIFYLASTLINECENTER";
+        if (just === Justification.FULLJUSTIFYLASTLINERIGHT) return "FULLJUSTIFYLASTLINERIGHT";
+        if (just === Justification.FULLJUSTIFY) return "FULLJUSTIFY";
+    } catch (e) {}
+    return "LEFT";
+}
+
+function stringToJustification(s) {
+    if (s === "CENTER") return Justification.CENTER;
+    if (s === "RIGHT") return Justification.RIGHT;
+    if (s === "FULLJUSTIFY") return Justification.FULLJUSTIFY;
+    if (s === "FULLJUSTIFYLASTLINELEFT") return Justification.FULLJUSTIFYLASTLINELEFT;
+    if (s === "FULLJUSTIFYLASTLINECENTER") return Justification.FULLJUSTIFYLASTLINECENTER;
+    if (s === "FULLJUSTIFYLASTLINERIGHT") return Justification.FULLJUSTIFYLASTLINERIGHT;
+    return Justification.LEFT;
+}
+
+function getTextFrameIndex(doc, tf) {
+    for (var i = 0; i < doc.textFrames.length; i++) {
+        if (doc.textFrames[i] === tf) return i;
+    }
+    return -1;
+}
+
+function extractTextFrameInfo(doc, tf, idx) {
+    var fontName = "";
+    var fontFamily = "";
+    var fontStyle = "";
+    var fontSize = 12.0;
+    var trackingVal = 0;
+    var rgb = [0, 0, 0];
+    var justStr = "LEFT";
+    var contentsStr = "";
+
+    try { contentsStr = String(tf.contents); } catch (e) {}
+
+    try {
+        var tr = tf.textRange;
+        try {
+            var attr = tr.characterAttributes;
+            try {
+                if (attr.textFont) {
+                    fontName = String(attr.textFont.name);
+                    fontFamily = String(attr.textFont.family);
+                    fontStyle = String(attr.textFont.style);
+                }
+            } catch (e) {}
+            try { fontSize = Number(attr.size) || 12.0; } catch (e) {}
+            try { trackingVal = Number(attr.tracking) || 0; } catch (e) {}
+            try { rgb = colorToRgbArray(attr.fillColor); } catch (e) {}
+        } catch (e) {}
+        try {
+            var para = tr.paragraphAttributes;
+            justStr = justificationToString(para.justification);
+        } catch (e) {
+            try {
+                if (tf.paragraphs && tf.paragraphs.length > 0) {
+                    justStr = justificationToString(tf.paragraphs[0].paragraphAttributes.justification);
+                }
+            } catch (e2) {}
+        }
+    } catch (e) {}
+
+    var uuid = "";
+    try {
+        if (tf.uuid !== undefined) uuid = String(tf.uuid);
+    } catch (e) {}
+
+    var vb = [tf.left, tf.top, tf.left + tf.width, tf.top - tf.height];
+    try {
+        var rawVb = tf.visibleBounds;
+        if (rawVb && rawVb.length === 4) {
+            vb = [rawVb[0], rawVb[1], rawVb[2], rawVb[3]];
+        }
+    } catch (e) {}
+
+    var normBounds = [0, 0, 0, 0];
+    try {
+        var abIdx = doc.artboards.getActiveArtboardIndex();
+        var abRect = doc.artboards[abIdx].artboardRect;
+        var abW = abRect[2] - abRect[0];
+        var abH = abRect[1] - abRect[3];
+        if (abW > 0 && abH > 0) {
+            normBounds = [
+                (vb[0] - abRect[0]) / abW,
+                (abRect[1] - vb[1]) / abH,
+                (vb[2] - abRect[0]) / abW,
+                (abRect[1] - vb[3]) / abH
+            ];
+        }
+    } catch (e) {}
+
+    var layerName = "";
+    try { layerName = tf.layer ? tf.layer.name : ""; } catch (e) {}
+
+    return {
+        uuid: uuid,
+        frameIndex: idx,
+        name: tf.name || "",
+        layerName: layerName,
+        layerPath: getLayerPath(tf),
+        contents: contentsStr,
+        fontName: fontName,
+        fontFamily: fontFamily,
+        fontStyle: fontStyle,
+        fontSize: fontSize,
+        tracking: trackingVal,
+        colorRgb: rgb,
+        colorHex: rgbToHex(rgb),
+        justification: justStr,
+        left: tf.left,
+        top: tf.top,
+        width: tf.width,
+        height: tf.height,
+        visibleBounds: [vb[0], vb[1], vb[2], vb[3]],
+        normBounds: normBounds,
+        locked: tf.locked,
+        hidden: tf.hidden
+    };
+}
+
+function findTextFrameByRef(doc, ref) {
+    // Never identify by contents alone!
+    var i, tf;
+    if (ref.uuid && ref.uuid !== "") {
+        for (i = 0; i < doc.textFrames.length; i++) {
+            tf = doc.textFrames[i];
+            try {
+                if (tf.uuid !== undefined && String(tf.uuid) === String(ref.uuid)) {
+                    return tf;
+                }
+            } catch (e) {}
+        }
+    }
+    if (ref.frameIndex !== undefined && ref.frameIndex >= 0 && ref.frameIndex < doc.textFrames.length) {
+        tf = doc.textFrames[ref.frameIndex];
+        var lName = "";
+        try { lName = tf.layer ? tf.layer.name : ""; } catch (e) {}
+        if (!ref.layerName || lName === ref.layerName) {
+            return tf;
+        }
+    }
+    if (ref.name && ref.name !== "") {
+        for (i = 0; i < doc.textFrames.length; i++) {
+            tf = doc.textFrames[i];
+            var ln = "";
+            try { ln = tf.layer ? tf.layer.name : ""; } catch (e) {}
+            if (tf.name === ref.name && (!ref.layerName || ln === ref.layerName)) {
+                return tf;
+            }
+        }
+    }
+    return null;
+}
+
+function findTextFont(fontName) {
+    if (!fontName) return null;
+    try {
+        return app.textFonts.getByName(fontName);
+    } catch (e) {}
+    for (var i = 0; i < app.textFonts.length; i++) {
+        var f = app.textFonts[i];
+        if (f.name === fontName || (f.family + " " + f.style) === fontName) {
+            return f;
+        }
+    }
+    return null;
+}
+
+function findNonEmptyPngInFolder(folder) {
+    // Export for Screens writes to <folder>/<scale>x/<artboard name>.png.
+    // Always search recursively and only trust non-empty files.
+    if (!folder) return null;
+    try {
+        if (!folder.exists) return null;
+    } catch (e) {
+        return null;
+    }
+    var entries = [];
+    try {
+        entries = folder.getFiles();
+    } catch (e2) {
+        return null;
+    }
+    for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        var isFolder = false;
+        try {
+            isFolder = (entry.typename === "Folder") || (entry instanceof Folder);
+        } catch (e3) {}
+        if (isFolder) {
+            var nested = findNonEmptyPngInFolder(entry);
+            if (nested) return nested;
+        } else {
+            var name = "";
+            try { name = String(entry.name); } catch (e4) {}
+            if (/\.png$/i.test(name)) {
+                var len = -1;
+                try { len = entry.length; } catch (e5) {}
+                if (len > 0) return entry;
+            }
+        }
+    }
+    return null;
+}
+
+function applyTextProperties(tf, props) {
+    if (props.contents !== undefined && props.contents !== null) {
+        tf.contents = String(props.contents);
+    }
+    var tr = tf.textRange;
+    var attr = tr.characterAttributes;
+    var para = tr.paragraphAttributes;
+
+    if (props.fontName) {
+        var f = findTextFont(props.fontName);
+        if (f) {
+            attr.textFont = f;
+        }
+    }
+    if (props.fontSize !== undefined && props.fontSize > 0) {
+        attr.size = Number(props.fontSize);
+    }
+    if (props.tracking !== undefined) {
+        attr.tracking = Number(props.tracking);
+    }
+    if (props.colorRgb && props.colorRgb.length === 3) {
+        var rgbColor = new RGBColor();
+        rgbColor.red = Number(props.colorRgb[0]);
+        rgbColor.green = Number(props.colorRgb[1]);
+        rgbColor.blue = Number(props.colorRgb[2]);
+        attr.fillColor = rgbColor;
+    }
+    if (props.justification) {
+        para.justification = stringToJustification(props.justification);
+    }
+    if (props.left !== undefined) {
+        tf.left = Number(props.left);
+    }
+    if (props.top !== undefined) {
+        tf.top = Number(props.top);
+    }
+}

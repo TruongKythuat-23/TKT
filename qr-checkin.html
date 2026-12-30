@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; worker-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+    />
+    <title>Điểm danh QR — Trường Kỹ thuật HUTECH</title>
+    <link rel="stylesheet" href="assets/css/diem_danh.css" />
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="assets/js/supabase-config.js"></script>
+    <script src="assets/js/qr-checkin.js"></script>
+    <style>
+      .qr-page {
+        min-height: 100vh;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 20px 14px 40px;
+        background: linear-gradient(135deg, #e8ebff 0%, #f8fafc 45%, #dbe4ff 100%);
+      }
+      .qr-card {
+        width: 100%;
+        max-width: 460px;
+        background: #fff;
+        border: 1px solid var(--excel-border);
+        border-radius: 12px;
+        box-shadow: var(--shadow-md);
+        overflow: hidden;
+      }
+      .qr-card-head {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 16px 18px;
+        background: var(--excel-header-bg);
+        border-bottom: 1px solid var(--excel-border);
+      }
+      .qr-card-head img {
+        height: 52px;
+        width: auto;
+        max-width: 175px;
+        border-radius: 4px;
+        object-fit: contain;
+        background: #fff;
+        padding: 3px 6px;
+        flex-shrink: 0;
+      }
+      .qr-card-head h1 {
+        font-size: 17px;
+        color: var(--excel-green-dark);
+        line-height: 1.25;
+      }
+      .qr-card-head p {
+        font-size: 11.5px;
+        color: var(--text-muted);
+        margin-top: 2px;
+      }
+      .qr-card-body {
+        padding: 18px;
+      }
+      .qr-field {
+        margin-bottom: 12px;
+      }
+      .qr-field label {
+        display: block;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--text-main);
+        margin-bottom: 5px;
+      }
+      .qr-field input {
+        width: 100%;
+      }
+      .qr-status {
+        padding: 12px 14px;
+        border-radius: 8px;
+        font-size: 13.5px;
+        font-weight: 600;
+        line-height: 1.45;
+      }
+      .qr-status.info {
+        background: var(--info-bg);
+        border: 1px solid #bfdbfe;
+        color: #1e40af;
+      }
+      .qr-status.error {
+        background: var(--danger-bg);
+        border: 1px solid #fca5a5;
+        color: var(--danger);
+      }
+      .qr-status.success {
+        background: var(--excel-green-light);
+        border: 1px solid #86efac;
+        color: var(--excel-green-dark);
+      }
+      .qr-countdown {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 10px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: #f8fafc;
+        border: 1px dashed var(--excel-border);
+        font-size: 12.5px;
+        color: var(--text-muted);
+      }
+      .qr-countdown strong {
+        font-size: 18px;
+        color: var(--excel-green-dark);
+        letter-spacing: 0.5px;
+      }
+      .qr-countdown.danger strong {
+        color: var(--danger);
+      }
+      .qr-submit {
+        width: 100%;
+        padding: 12px;
+        font-size: 14.5px;
+        font-weight: 800;
+        margin-top: 4px;
+      }
+      .qr-done-icon {
+        font-size: 52px;
+        line-height: 1;
+        text-align: center;
+        margin-bottom: 8px;
+      }
+      .qr-footer {
+        text-align: center;
+        font-size: 11px;
+        color: var(--text-muted);
+        padding: 12px 18px 16px;
+        border-top: 1px solid var(--excel-border);
+        background: #fafafa;
+      }
+      @media (max-width: 420px) {
+        .qr-card-head {
+          gap: 10px;
+          padding: 14px;
+        }
+        .qr-card-head img {
+          height: 42px;
+          max-width: 132px;
+        }
+        .qr-card-head h1 {
+          font-size: 15px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="qr-page">
+      <div class="qr-card">
+        <div class="qr-card-head">
+          <img src="assets/img/hutech-tkt-logo.jpg" alt="HUTECH Trường Kỹ thuật" />
+          <div>
+            <h1>Điểm danh</h1>
+            <p>Trường Kỹ thuật HUTECH</p>
+          </div>
+        </div>
+
+        <div class="qr-card-body">
+          <div id="qr-checkin-info" class="qr-status info">Đang kiểm tra mã QR...</div>
+          <div id="qr-checkin-countdown" class="qr-countdown hidden">
+            <span>Mã QR còn hiệu lực</span>
+            <strong id="qr-checkin-remaining">--:--</strong>
+          </div>
+
+          <form id="qr-checkin-form" class="hidden" style="margin-top:16px;" novalidate>
+            <div class="qr-field">
+              <label for="qr-input-name">Họ và tên</label>
+              <input id="qr-input-name" class="excel-input" type="text" placeholder="Nhập họ và tên..." autocomplete="name" maxlength="150" />
+            </div>
+            <div class="qr-field">
+              <label for="qr-input-mssv">MSSV</label>
+              <input id="qr-input-mssv" class="excel-input" type="text" inputmode="numeric" placeholder="Nhập MSSV..." autocomplete="off" maxlength="32" />
+            </div>
+            <div class="qr-field">
+              <label for="qr-input-lop">Lớp</label>
+              <input id="qr-input-lop" class="excel-input" type="text" placeholder="Ví dụ: 22DTKT1..." autocomplete="off" maxlength="80" />
+            </div>
+            <div id="qr-checkin-error" class="qr-status error hidden" style="margin-bottom:10px;"></div>
+            <button id="qr-checkin-submit" class="btn-excel btn-excel-primary qr-submit" type="submit">
+              XÁC NHẬN ĐIỂM DANH
+            </button>
+          </form>
+
+          <div id="qr-checkin-result" class="hidden" style="margin-top:16px;"></div>
+        </div>
+
+        <div class="qr-footer">
+          Xây dựng và phát triển bởi Đoàn - Hội Trường Kỹ Thuật HUTECH
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
