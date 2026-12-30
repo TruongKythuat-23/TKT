@@ -1,7 +1,0 @@
-# Phụ thuộc cho Design Backend (trang Design — Certificate Batch Generator)
-# Cài đặt: pip install -r backend/design/requirements.txt
-flask>=3.0.0
-openpyxl>=3.1.2
-pywin32>=306
-# Tuỳ chọn: đọc metadata font để kiểm tra hỗ trợ tiếng Việt
-fonttools>=4.47.0
