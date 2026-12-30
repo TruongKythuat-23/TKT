@@ -648,6 +648,7 @@ body {
   align-items: flex-start;
   gap: 6px;
   max-width: 88%;
+  min-width: 0;
 }
 
 .chat-bubble-row.me {
@@ -713,7 +714,7 @@ body {
 
 /* Ảnh đính kèm trong tin nhắn */
 .chat-img {
-  max-width: 240px;
+  max-width: min(240px, 100%);
   max-height: 240px;
   border-radius: 6px;
   border: 1px solid var(--excel-border);
@@ -1278,6 +1279,9 @@ body {
   display: flex;
   flex-direction: column;
   height: 520px;
+  /* Không cho khung chat đẩy tràn ngang trên màn hình hẹp */
+  min-width: 0;
+  max-width: 100%;
 }
 
 .chat-header {
@@ -1290,8 +1294,11 @@ body {
 
 .chat-messages {
   flex: 1;
+  min-width: 0;
   padding: 14px 16px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1305,6 +1312,9 @@ body {
   font-size: 13.5px;
   line-height: 1.45;
   position: relative;
+  /* Chặn chuỗi dài (URL, MSSV...) làm tràn khung chat trên điện thoại */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .chat-bubble.me {
@@ -1330,8 +1340,24 @@ body {
   padding: 10px 12px;
   border-top: 1px solid var(--excel-border);
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   background: #ffffff;
+  min-width: 0;
+}
+
+/* Ô nhập co giãn được, không bao giờ đẩy nút gửi tràn khỏi màn hình */
+.chat-input-bar .excel-input {
+  flex: 1 1 160px;
+  min-width: 0;
+  width: auto;
+}
+
+/* Nút gửi luôn nằm trọn một dòng, không bị bóp méo chữ */
+.chat-input-bar .btn-excel {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 /* === MODAL XEM ẢNH GIẤY CHỨNG NHẬN === */
@@ -1430,7 +1456,19 @@ body {
     height: auto;
   }
   .chat-box {
-    height: 420px;
+    /* Chiều cao bám theo màn hình điện thoại: đủ rộng để xem tin, vẫn cuộn được */
+    height: min(72vh, 520px);
+    height: min(72dvh, 520px);
+    min-height: 380px;
+  }
+  .chat-messages {
+    padding: 12px;
+  }
+  .chat-bubble-row {
+    max-width: 94%;
+  }
+  .chat-bubble {
+    max-width: 100%;
   }
   .excel-form-row {
     grid-template-columns: 1fr;
@@ -1485,5 +1523,52 @@ body {
     width: 100%;
     min-width: 0 !important;
     margin-left: 0 !important;
+  }
+
+  /* === HỘP CHAT HỖ TRỢ TRÊN ĐIỆN THOẠI NHỎ === */
+  .panel-title {
+    font-size: 17px;
+  }
+  .chat-box {
+    height: min(70vh, 520px);
+    height: min(70dvh, 520px);
+    min-height: 340px;
+  }
+  .chat-messages {
+    padding: 10px;
+    gap: 8px;
+  }
+  .chat-input-bar {
+    padding: 8px;
+    gap: 6px;
+  }
+  /* font-size 16px: iOS/Android không tự zoom khi bấm vào ô nhập */
+  .chat-input-bar .excel-input {
+    padding: 9px 10px;
+    font-size: 16px;
+  }
+  .chat-input-bar .btn-excel {
+    padding: 9px 12px;
+    font-size: 13px;
+  }
+  .chat-attach-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .chat-img {
+    max-height: 200px;
+  }
+}
+
+/* Điện thoại nhỏ (dưới 400px): nút gửi xuống dòng riêng full-width,
+   nhường toàn bộ chiều rộng cho ô nhập */
+@media (max-width: 400px) {
+  .chat-input-bar .btn-excel {
+    flex: 1 1 auto;
+    width: 100%;
+    order: 3;
+  }
+  .chat-bubble-row {
+    max-width: 100%;
   }
 }

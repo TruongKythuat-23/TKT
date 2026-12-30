@@ -3894,7 +3894,7 @@
               </div>
               <div class="chat-input-bar">
                 ${renderChatAttachBar("admin")}
-                <input id="admin-chat-input" class="excel-input" style="flex:1;" type="text" placeholder="Nhập câu trả lời cho sinh viên..." ${selectedChatMssv ? "" : "disabled"} />
+                <input id="admin-chat-input" class="excel-input" type="text" placeholder="Nhập câu trả lời cho sinh viên..." ${selectedChatMssv ? "" : "disabled"} />
                 <button id="btn-admin-send" class="btn-excel btn-excel-primary" type="button" ${selectedChatMssv ? "" : "disabled"}>Gửi trả lời</button>
               </div>
             </div>
@@ -4386,9 +4386,9 @@
         });
       }
 
-      // 3. Hỗ trợ Sinh viên: Nhắn trực tiếp hỏi tài khoản quản trị viên
+      // 3. Hỗ trợ Sinh viên: Gửi câu hỏi qua hộp thoại hỗ trợ trực tuyến
       function renderStudentSupport(ws) {
-        updateFormulaBar("C3", `=HO_TRO("Nhắn trực tiếp quản trị viên ${ADMIN_DISPLAY_NAME}")`);
+        updateFormulaBar("C3", `=HO_TRO("Hỗ trợ trực tuyến")`);
         const chats = getChats();
         const myMsgs = chats[currentUser.mssv] || [];
 
@@ -4400,9 +4400,6 @@
           ${renderMigrationBanner()}
 
           <div class="chat-box">
-            <div class="chat-header">
-              Nhắn tin trực tiếp với Quản trị viên (${escapeHtml(ADMIN_DISPLAY_NAME)})
-            </div>
             <div id="student-chat-messages" class="chat-messages">
               ${
                 myMsgs.length === 0
@@ -4432,7 +4429,7 @@
             </div>
             <div class="chat-input-bar">
               ${renderChatAttachBar("student")}
-              <input id="student-chat-input" class="excel-input" style="flex:1;" type="text" placeholder="Nhập câu hỏi gửi quản trị viên..." />
+              <input id="student-chat-input" class="excel-input" type="text" placeholder="Nhập câu hỏi của bạn..." />
               <button id="btn-student-send" class="btn-excel btn-excel-primary" type="button">Gửi tin nhắn</button>
             </div>
           </div>
