@@ -5,8 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <!-- Lớp bảo vệ CSP: chặn script/khung lạ và giới hạn nơi dữ liệu được gửi tới.
-       connect-src cho phép http/https để trang Design kết nối nhiều laptop
-       chạy backend Design qua địa chỉ LAN (ví dụ http://192.168.1.20:5057).
        Nếu đổi SUPABASE_URL sang tên miền khác, hãy thêm tên miền đó vào connect-src. -->
   <meta
     http-equiv="Content-Security-Policy"
@@ -25,6 +23,8 @@
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <!-- Hỗ trợ tạo mã QR cho phiên điểm danh -->
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+  <!-- Hỗ trợ nén nhiều ảnh PNG thành file ZIP khi xuất hàng loạt ở tab Design -->
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <!-- Dữ liệu sinh viên mặc định đã được gỡ khỏi gói công khai vì chứa thông tin cá nhân.
        Nhập danh sách qua Excel ở trang Quản trị (xem docs/SECURITY.md). -->
   <!-- Cấu hình & Dịch vụ Supabase -->
@@ -168,6 +168,13 @@
       let isNfcScannerOpen = false;
       let isQrSessionOpen = false;
       let selectedChatMssv = null;
+      // Trạng thái UI hỗ trợ (lưu trong localStorage): thread admin đã xem (id tin cuối),
+      // thread admin tự đánh dấu chưa đọc, thread được ghim đầu danh sách, tin thu hồi đang xem lại.
+      const SUPPORT_UI_STATE_KEY = "DIEMDANH_SUPPORT_UI_STATE_V1";
+      let readChatThreads = {}; // { [mssv]: id tin nhắn cuối admin đã xem }
+      let unreadChatThreads = new Set(); // mssv admin đánh dấu "chưa đọc" thủ công
+      let pinnedChatThreads = new Set(); // mssv được ghim lên đầu danh sách hội thoại
+      let revealedMsgIds = new Set(); // id tin đã thu hồi mà admin đang hiển thị lại nội dung gốc
       let attendanceFilter = "";
       let attendanceArchiveName = "Điểm danh";
       let scannerAutoFocus = true;
@@ -246,6 +253,114 @@
         return window.SupabaseService.getState().chats || {};
       }
 
+      // === TRẠNG THÁI UI HỖ TRỢ (localStorage) ===
+      function loadSupportUiState() {
+        try {
+          const raw = localStorage.getItem(SUPPORT_UI_STATE_KEY);
+          if (!raw) return;
+          const s = JSON.parse(raw) || {};
+          readChatThreads = s.read && typeof s.read === "object" ? s.read : {};
+          unreadChatThreads = new Set(Array.isArray(s.unread) ? s.unread : []);
+          pinnedChatThreads = new Set(Array.isArray(s.pinned) ? s.pinned : []);
+          revealedMsgIds = new Set(Array.isArray(s.revealed) ? s.revealed : []);
+        } catch (e) {
+          readChatThreads = {};
+          unreadChatThreads = new Set();
+          pinnedChatThreads = new Set();
+          revealedMsgIds = new Set();
+        }
+      }
+
+      function saveSupportUiState() {
+        try {
+          localStorage.setItem(
+            SUPPORT_UI_STATE_KEY,
+            JSON.stringify({
+              read: readChatThreads,
+              unread: Array.from(unreadChatThreads),
+              pinned: Array.from(pinnedChatThreads),
+              revealed: Array.from(revealedMsgIds)
+            })
+          );
+        } catch (e) {
+          /* bỏ qua lỗi localStorage đầy */
+        }
+      }
+
+      function getThreadLastMsg(mssv) {
+        const msgs = getChats()[mssv] || [];
+        return msgs.length ? msgs[msgs.length - 1] : null;
+      }
+
+      // Hội thoại có tin mới chưa admin xem (hoặc admin tự đánh dấu chưa đọc).
+      function isThreadUnread(mssv) {
+        const last = getThreadLastMsg(mssv);
+        if (!last) return false;
+        if (unreadChatThreads.has(mssv)) return true;
+        if (last.sender !== "student") return false;
+        return readChatThreads[mssv] !== last.id;
+      }
+
+      // Ghi nhận admin đã xem hội thoại -> bỏ dấu "Mới".
+      // clearManualUnread: chỉ bật khi admin bấm chọn hội thoại (không bật khi hệ thống tự chọn).
+      function markThreadRead(mssv, clearManualUnread = false) {
+        if (!mssv) return;
+        const last = getThreadLastMsg(mssv);
+        readChatThreads[mssv] = last ? last.id : null;
+        if (clearManualUnread) unreadChatThreads.delete(mssv);
+        saveSupportUiState();
+      }
+
+      // Sắp xếp: ghim trước, rồi tin mới nhất (sinh viên nhắn) lên đầu.
+      function sortThreadKeys(threadKeys, chats) {
+        const lastTime = (mssv) => {
+          const msgs = chats[mssv] || [];
+          const last = msgs[msgs.length - 1];
+          return last ? String(last.created_at || "") : "";
+        };
+        return threadKeys.slice().sort((a, b) => {
+          const pa = pinnedChatThreads.has(a) ? 1 : 0;
+          const pb = pinnedChatThreads.has(b) ? 1 : 0;
+          if (pa !== pb) return pb - pa;
+          return lastTime(b).localeCompare(lastTime(a));
+        });
+      }
+
+      // Render nội dung tin nhắn: chuyển token ảnh [[img:đường_dẫn]] thành thẻ <img>.
+      function renderMessageContent(text) {
+        const escaped = escapeHtml(text);
+        return escaped.replace(
+          /\[\[img:([^\]]+)\]\]/g,
+          (_, path) =>
+            `<img class="chat-img" alt="Ảnh đính kèm" title="Bấm để xem ảnh lớn" data-img-token="${escapeHtml(
+              path.trim()
+            )}" />`
+        );
+      }
+
+      // Gắn link ảnh tạm (signed URL) cho các thẻ <img> vừa render.
+      function hydrateChatImages(root) {
+        if (!root) return;
+        root.querySelectorAll("img.chat-img[data-img-token]").forEach((img) => {
+          const token = img.getAttribute("data-img-token");
+          img.removeAttribute("data-img-token");
+          const showFallback = () => {
+            const fallback = document.createElement("div");
+            fallback.className = "chat-img-error";
+            fallback.textContent = "🖼 Không tải được ảnh";
+            if (img.parentNode) img.parentNode.replaceChild(fallback, img);
+          };
+          img.addEventListener("error", showFallback);
+          window.SupabaseService.getSupportImageUrl(token)
+            .then((url) => {
+              if (!url) throw new Error("Không tạo được liên kết ảnh.");
+              img.src = url;
+              img.addEventListener("click", () => openImageViewer(url));
+            })
+            .catch(showFallback);
+        });
+      }
+
       // === ĐĂNG NHẬP / ĐĂNG XUẤT ===
       const pageLogin = document.getElementById("page-login");
       const pageApp = document.getElementById("page-app");
@@ -280,7 +395,6 @@
       }
 
       function refreshCurrentViewPreservingFocus() {
-        if (!currentUser) return;
         const activeEl = document.activeElement;
         const activeId = activeEl && activeEl.id ? activeEl.id : null;
         const selStart = activeEl && typeof activeEl.selectionStart === "number" ? activeEl.selectionStart : null;
@@ -593,8 +707,8 @@
       function getMenuItems() {
         if (currentUser.role === "admin") {
           const chats = getChats();
-          const unreadThreads = Object.values(chats).filter(
-            (msgs) => msgs.length > 0 && msgs[msgs.length - 1].sender === "student"
+          const unreadThreads = Object.keys(chats).filter(
+            (mssv) => chats[mssv] && chats[mssv].length > 0 && isThreadUnread(mssv)
           ).length;
           return [
             { id: "home", icon: "🏠", label: "Trang chủ" },
@@ -664,9 +778,6 @@
         }
         activeTab = tabId;
         showStudentCerts = false;
-        if (tabId === "design") {
-          window.DesignStudio?.showPicker?.();
-        }
         renderSidebarMenu();
         renderActiveTab();
         if (
@@ -3508,6 +3619,157 @@
       let bulkNotifyDraft = "";
       const bulkSelectedMssvs = new Set();
 
+      // Nhắc nhở chạy migration (hiện khi thiếu cột is_pinned / recalled_original_text).
+      function renderMigrationBanner() {
+        const svc = window.SupabaseService;
+        const needMigration =
+          svc && typeof svc.hasSupportExtras === "function" && !svc.hasSupportExtras();
+        if (!needMigration) return "";
+        return `
+          <div class="support-migration-banner">
+            ⚠️ File <code>database/supabase-support-menu-migration.sql</code> chưa được chạy trên Supabase.
+            Vì vậy <strong>thu hồi tin nhắn của sinh viên, ghim tin nhắn, xem lại nội dung đã thu hồi</strong> sẽ chưa hoạt động
+            (ảnh vẫn gửi được bằng cách nhúng vào tin nhắn).<br/>
+            Vào <strong>Supabase Dashboard → SQL Editor</strong> → dán toàn bộ nội dung file đó → <strong>Run</strong> → tải lại trang (F5).
+          </div>
+        `;
+      }
+
+      // Render một bong bóng tin nhắn (dùng chung cho admin & sinh viên).
+      function renderChatBubbleHtml(m, opts = {}) {
+        const isAdminMsg = m.sender === "admin";
+        const isRecalled = m.text === "Đã thu hồi";
+        const reveal = revealedMsgIds.has(m.id);
+        const pinFlag = m.isPinned ? ` <span class="chat-pin-flag" title="Tin nhắn đã ghim">📌</span>` : "";
+        let body;
+
+        if (isRecalled) {
+          const revealBtn =
+            opts.isAdminRole && m.originalText
+              ? `<button type="button" class="chat-reveal-btn ${reveal ? "active" : ""}" data-reveal-id="${escapeHtml(
+                  m.id
+                )}" title="Xem nội dung đã thu hồi">👁 ${reveal ? "Ẩn" : "Hiện"}</button>`
+              : "";
+          body = `
+            <div>Đã thu hồi</div>
+            ${
+              reveal && m.originalText
+                ? `<div class="chat-recalled-original">${renderMessageContent(m.originalText)}</div>`
+                : ""
+            }
+            <div class="chat-meta">${revealBtn}${escapeHtml(m.senderName)} • ${escapeHtml(m.time)}${pinFlag}</div>
+          `;
+        } else {
+          body = `
+            <div>${renderMessageContent(m.text)}</div>
+            <div class="chat-meta">${escapeHtml(m.senderName)} • ${escapeHtml(m.time)}${pinFlag}</div>
+          `;
+        }
+
+        return `
+          <div class="chat-bubble-row ${isAdminMsg ? "me" : "other"}">
+            <div class="chat-bubble ${isAdminMsg ? "me" : "other"} ${isRecalled ? "chat-bubble-recalled" : ""}">
+              ${body}
+            </div>
+            ${opts.menuHtml || ""}
+          </div>
+        `;
+      }
+
+      // Mở menu 3 chấm: đóng các menu khác, rồi tự lật hướng (lên trên)
+      // nếu mở xuống dưới sẽ bị khung cuộn cắt — đảm bảo menu luôn hiện đủ.
+      function openChatDropdown(root, dropdown, hostSelector) {
+        root.querySelectorAll(".chat-menu-dropdown").forEach((d) => d.classList.add("hidden"));
+        dropdown.classList.remove("hidden", "chat-menu-dropup");
+
+        const hostEl = (hostSelector && root.querySelector(hostSelector)) || document.body;
+        const host = hostEl.getBoundingClientRect();
+
+        if (dropdown.getBoundingClientRect().bottom > host.bottom - 2) {
+          dropdown.classList.add("chat-menu-dropup");
+          // Nếu lật lên trên vẫn bị cắt thì trả về vị trí mặc định.
+          if (dropdown.getBoundingClientRect().top < host.top + 2) {
+            dropdown.classList.remove("chat-menu-dropup");
+          }
+        }
+      }
+
+      // Thanh nhập liệu có nút (+) mở menu Tải tệp / Chụp hình.
+      function renderChatAttachBar(prefix) {
+        return `
+          <span class="chat-menu-wrap chat-attach-wrap">
+            <button type="button" class="chat-attach-btn" data-attach-btn="${prefix}" title="Đính kèm ảnh">➕</button>
+            <span class="chat-menu-dropdown chat-attach-dropdown hidden" data-attach-menu="${prefix}">
+              <button type="button" class="chat-menu-item chat-menu-neutral" data-attach-action="file">📎 Tải tệp</button>
+              <button type="button" class="chat-menu-item chat-menu-neutral" data-attach-action="camera">📷 Chụp hình</button>
+            </span>
+          </span>
+          <input type="file" accept="image/*,.heic,.heif,.avif,.bmp,.tif,.tiff,.svg,.ico" data-attach-input="file" data-prefix="${prefix}" hidden />
+          <input type="file" accept="image/*,.heic,.heif,.avif,.bmp,.tif,.tiff,.svg,.ico" capture="environment" data-attach-input="camera" data-prefix="${prefix}" hidden />
+        `;
+      }
+
+      function bindChatAttachBar(root, prefix, getMssv, afterSend) {
+        const btn = root.querySelector(`[data-attach-btn="${prefix}"]`);
+        const menu = root.querySelector(`[data-attach-menu="${prefix}"]`);
+        const fileInput = root.querySelector(`input[data-attach-input="file"][data-prefix="${prefix}"]`);
+        const camInput = root.querySelector(`input[data-attach-input="camera"][data-prefix="${prefix}"]`);
+        if (!btn || !menu || !fileInput || !camInput) return;
+
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const wasHidden = menu.classList.contains("hidden");
+          root.querySelectorAll(".chat-menu-dropdown").forEach((d) => d.classList.add("hidden"));
+          if (wasHidden) {
+            // Mở hướng lên trên để không bị khung chat cắt mất.
+            menu.classList.remove("hidden");
+            menu.classList.add("chat-menu-dropup");
+          }
+        });
+
+        menu.querySelectorAll("[data-attach-action]").forEach((item) => {
+          item.addEventListener("click", (e) => {
+            e.stopPropagation();
+            menu.classList.add("hidden");
+            (item.dataset.attachAction === "camera" ? camInput : fileInput).click();
+          });
+        });
+
+        const handleFile = async (input) => {
+          const file = input.files && input.files[0];
+          input.value = "";
+          if (!file) return;
+          const mssv = getMssv();
+          if (!mssv) {
+            alert("Vui lòng chọn sinh viên trước khi gửi ảnh.");
+            return;
+          }
+          const isAdmin = currentUser.role === "admin";
+          btn.disabled = true;
+          btn.textContent = "⏳";
+          try {
+            const storagePath = await window.SupabaseService.uploadSupportImage(mssv, file);
+            await window.SupabaseService.sendSupportMessage(
+              mssv,
+              isAdmin ? "admin" : "student",
+              isAdmin ? `Quản trị viên (${currentUser.name})` : `${currentUser.name} (${currentUser.mssv})`,
+              `[[img:${storagePath}]]`,
+              formatDateTimeNow().full
+            );
+            renderSidebarMenu();
+            afterSend();
+          } catch (err) {
+            alert("Lỗi gửi ảnh: " + err.message);
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "➕";
+          }
+        };
+
+        fileInput.addEventListener("change", () => handleFile(fileInput));
+        camInput.addEventListener("change", () => handleFile(camInput));
+      }
+
       function renderAdminSupport(ws) {
         updateFormulaBar();
         const chats = getChats();
@@ -3522,10 +3784,13 @@
             normalizeText(stu ? stu.name : "").includes(sq)
           );
         });
+        // Sắp xếp: hội thoại được ghim lên đầu, rồi theo tin nhắn mới nhất.
+        const orderedThreadKeys = sortThreadKeys(threadKeys, chats);
         if (!selectedChatMssv || !chats[selectedChatMssv]) {
-          selectedChatMssv = threadKeys[0] || null;
+          selectedChatMssv = orderedThreadKeys[0] || null;
         }
-
+        // Admin đang xem hội thoại này => ghi nhận đã đọc (hết chữ "Mới" màu đỏ).
+        if (selectedChatMssv) markThreadRead(selectedChatMssv);
         const activeMsgs = selectedChatMssv ? chats[selectedChatMssv] || [] : [];
         const activeStu = students.find((s) => s.mssv === selectedChatMssv);
 
@@ -3535,25 +3800,45 @@
             <button id="btn-open-bulk-notify" type="button" class="btn-excel btn-excel-primary">📢 Gửi nhanh thông báo</button>
           </div>
 
+          ${renderMigrationBanner()}
+
           <div class="support-layout">
             <div class="support-thread-list">
               <div style="padding:8px; border-bottom:1px solid var(--excel-grid); background:#f8fafc; position:sticky; top:0;">
                 <input id="admin-support-search" class="excel-input" style="width:100%; padding:6px 10px; font-size:13px;" type="text" value="${escapeHtml(supportSearchFilter)}" placeholder="🔍 Tìm tên hoặc MSSV sinh viên..." />
               </div>
               ${
-                threadKeys.length === 0
+                orderedThreadKeys.length === 0
                   ? `<div style="padding:18px; font-size:13px; color:var(--text-muted);">${allThreadKeys.length === 0 ? "Chưa có tin nhắn hỗ trợ nào từ sinh viên." : "Không tìm thấy sinh viên phù hợp."}</div>`
-                  : threadKeys
+                  : orderedThreadKeys
                       .map((mssv) => {
                         const stu = students.find((s) => s.mssv === mssv);
                         const msgs = chats[mssv];
-                        const last = msgs[msgs.length - 1];
-                        const waiting = last && last.sender === "student";
+                        const unread = isThreadUnread(mssv);
+                        const isPinned = pinnedChatThreads.has(mssv);
                         return `
                           <div class="thread-item ${selectedChatMssv === mssv ? "active" : ""}" data-mssv="${escapeHtml(mssv)}">
-                            <div style="display:flex; justify-content:space-between; align-items:center;">
-                              <strong style="font-size:13.5px;">${escapeHtml(stu ? stu.name : mssv)}</strong>
-                              ${waiting ? `<span class="menu-badge">Mới</span>` : ""}
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                              <strong style="font-size:13.5px;">${isPinned ? "📌 " : ""}${escapeHtml(
+                                stu ? stu.name : mssv
+                              )}</strong>
+                              <span style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                                ${unread ? `<span class="menu-badge">Mới</span>` : ""}
+                                <span class="chat-menu-wrap">
+                                  <button type="button" class="chat-menu-btn thread-menu-btn" title="Tùy chọn hội thoại">⋮</button>
+                                  <span class="chat-menu-dropdown hidden">
+                                    <button type="button" class="chat-menu-item chat-menu-neutral btn-thread-pin" data-mssv="${escapeHtml(
+                                      mssv
+                                    )}">${isPinned ? "Bỏ ghim hội thoại" : "📌 Ghim hội thoại"}</button>
+                                    <button type="button" class="chat-menu-item chat-menu-neutral btn-thread-unread" data-mssv="${escapeHtml(
+                                      mssv
+                                    )}">🔵 Đánh dấu chưa đọc</button>
+                                    <button type="button" class="chat-menu-item btn-thread-delete" data-mssv="${escapeHtml(
+                                      mssv
+                                    )}">🗑 Xóa toàn bộ tin nhắn</button>
+                                  </span>
+                                </span>
+                              </span>
                             </div>
                             <span style="font-size:12px; color:var(--text-muted);">MSSV: ${escapeHtml(mssv)}</span>
                           </div>
@@ -3576,34 +3861,39 @@
                   activeMsgs.length === 0
                     ? `<p style="color:var(--text-muted); font-size:13px;">Chưa có nội dung hội thoại.</p>`
                     : activeMsgs
-                        .map((m) => {
-                          const isAdminMsg = m.sender === "admin";
+                        .map((m, idx) => {
                           const isRecalled = m.text === "Đã thu hồi";
-                          return `
-                            <div class="chat-bubble-row ${isAdminMsg ? "me" : "other"}">
-                              <div class="chat-bubble ${isAdminMsg ? "me" : "other"} ${isRecalled ? "chat-bubble-recalled" : ""}">
-                                <div>${escapeHtml(m.text)}</div>
-                                <div class="chat-meta">${escapeHtml(m.senderName)} • ${escapeHtml(m.time)}</div>
-                              </div>
-                              ${
-                                isAdminMsg && !isRecalled
-                                  ? `
-                                <div class="chat-menu-wrap">
-                                  <button type="button" class="chat-menu-btn" title="Tùy chọn tin nhắn">⋮</button>
-                                  <div class="chat-menu-dropdown hidden">
-                                    <button type="button" class="chat-menu-item btn-recall-msg" data-id="${escapeHtml(m.id)}">Thu hồi tin nhắn</button>
-                                  </div>
-                                </div>
-                              `
-                                  : ""
-                              }
-                            </div>
+                          const dropup = idx >= activeMsgs.length - 3 ? "chat-menu-dropup" : "";
+                          const menuHtml = `
+                            <span class="chat-menu-wrap">
+                              <button type="button" class="chat-menu-btn" title="Tùy chọn tin nhắn">⋮</button>
+                              <span class="chat-menu-dropdown ${dropup} hidden">
+                                <button type="button" class="chat-menu-item chat-menu-neutral btn-pin-msg" data-id="${escapeHtml(
+                                  m.id
+                                )}">${m.isPinned ? "Bỏ ghim tin nhắn" : "📌 Ghim tin nhắn"}</button>
+                                <button type="button" class="chat-menu-item chat-menu-neutral btn-mark-unread" data-id="${escapeHtml(
+                                  m.id
+                                )}">🔵 Đánh dấu chưa đọc</button>
+                                ${
+                                  !isRecalled && m.sender === "admin"
+                                    ? `<button type="button" class="chat-menu-item btn-recall-msg" data-id="${escapeHtml(
+                                        m.id
+                                      )}">Thu hồi tin nhắn</button>`
+                                    : ""
+                                }
+                                <button type="button" class="chat-menu-item btn-delete-msg" data-id="${escapeHtml(
+                                  m.id
+                                )}">🗑 Xóa tin nhắn</button>
+                              </span>
+                            </span>
                           `;
+                          return renderChatBubbleHtml(m, { menuHtml, isAdminRole: true });
                         })
                         .join("")
                 }
               </div>
               <div class="chat-input-bar">
+                ${renderChatAttachBar("admin")}
                 <input id="admin-chat-input" class="excel-input" style="flex:1;" type="text" placeholder="Nhập câu trả lời cho sinh viên..." ${selectedChatMssv ? "" : "disabled"} />
                 <button id="btn-admin-send" class="btn-excel btn-excel-primary" type="button" ${selectedChatMssv ? "" : "disabled"}>Gửi trả lời</button>
               </div>
@@ -3625,12 +3915,61 @@
         ws.querySelectorAll(".thread-item").forEach((el) => {
           el.addEventListener("click", () => {
             selectedChatMssv = el.dataset.mssv;
+            markThreadRead(selectedChatMssv, true); // admin bấm xem => hết dấu "Mới"
             renderAdminSupport(ws);
           });
         });
 
+        // Menu 3 chấm của từng hội thoại (bên phải dòng sinh viên)
+        ws.querySelectorAll(".btn-thread-pin").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const mssv = btn.dataset.mssv;
+            if (pinnedChatThreads.has(mssv)) pinnedChatThreads.delete(mssv);
+            else pinnedChatThreads.add(mssv);
+            saveSupportUiState();
+            renderAdminSupport(ws);
+          });
+        });
+
+        ws.querySelectorAll(".btn-thread-unread").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const mssv = btn.dataset.mssv;
+            unreadChatThreads.add(mssv);
+            saveSupportUiState();
+            renderAdminSupport(ws);
+          });
+        });
+
+        ws.querySelectorAll(".btn-thread-delete").forEach((btn) => {
+          btn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            const mssv = btn.dataset.mssv;
+            if (!confirm(`Xóa toàn bộ tin nhắn hỗ trợ của sinh viên ${mssv}? Hành động này không thể hoàn tác.`)) return;
+            btn.disabled = true;
+            btn.textContent = "Đang xóa...";
+            try {
+              await window.SupabaseService.deleteSupportThread(mssv);
+              delete readChatThreads[mssv];
+              unreadChatThreads.delete(mssv);
+              pinnedChatThreads.delete(mssv);
+              saveSupportUiState();
+              if (selectedChatMssv === mssv) selectedChatMssv = null;
+              renderSidebarMenu();
+              renderAdminSupport(ws);
+            } catch (err) {
+              alert("Lỗi xóa hội thoại: " + err.message);
+              renderAdminSupport(ws);
+            }
+          });
+        });
+
         const msgBox = document.getElementById("admin-chat-messages");
-        if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+        if (msgBox) {
+          msgBox.scrollTop = msgBox.scrollHeight;
+          hydrateChatImages(msgBox);
+        }
 
         const chatInput = document.getElementById("admin-chat-input");
         const sendBtn = document.getElementById("btn-admin-send");
@@ -3662,13 +4001,81 @@
           });
         }
 
+        bindChatAttachBar(ws, "admin", () => selectedChatMssv, () => renderAdminSupport(ws));
+
         ws.querySelectorAll(".chat-menu-btn").forEach((menuBtn) => {
           menuBtn.addEventListener("click", (e) => {
             e.stopPropagation();
             const dropdown = menuBtn.nextElementSibling;
             const wasHidden = dropdown.classList.contains("hidden");
-            ws.querySelectorAll(".chat-menu-dropdown").forEach((d) => d.classList.add("hidden"));
-            if (wasHidden) dropdown.classList.remove("hidden");
+            if (wasHidden) {
+              // Menu hội thoại neo trong danh sách bên trái, menu tin nhắn neo trong khung chat.
+              const host = menuBtn.classList.contains("thread-menu-btn")
+                ? ".support-thread-list"
+                : ".chat-messages";
+              openChatDropdown(ws, dropdown, host);
+            } else {
+              dropdown.classList.add("hidden");
+            }
+          });
+        });
+
+        // Ghim / bỏ ghim tin nhắn
+        ws.querySelectorAll(".btn-pin-msg").forEach((pinBtn) => {
+          pinBtn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            const msgId = pinBtn.dataset.id;
+            pinBtn.disabled = true;
+            try {
+              await window.SupabaseService.togglePinSupportMessage(msgId, selectedChatMssv);
+              renderAdminSupport(ws);
+            } catch (err) {
+              alert("Lỗi ghim tin nhắn: " + err.message);
+              renderAdminSupport(ws);
+            }
+          });
+        });
+
+        // Đánh dấu hội thoại chưa đọc
+        ws.querySelectorAll(".btn-mark-unread").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (selectedChatMssv) {
+              unreadChatThreads.add(selectedChatMssv);
+              saveSupportUiState();
+            }
+            renderSidebarMenu();
+            renderAdminSupport(ws);
+          });
+        });
+
+        // Xóa một tin nhắn
+        ws.querySelectorAll(".btn-delete-msg").forEach((delBtn) => {
+          delBtn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            const msgId = delBtn.dataset.id;
+            if (!confirm("Xóa tin nhắn này? Hành động không thể hoàn tác.")) return;
+            delBtn.disabled = true;
+            try {
+              await window.SupabaseService.deleteSupportMessage(msgId, selectedChatMssv);
+              renderSidebarMenu();
+              renderAdminSupport(ws);
+            } catch (err) {
+              alert("Lỗi xóa tin nhắn: " + err.message);
+              renderAdminSupport(ws);
+            }
+          });
+        });
+
+        // Hiện / ẩn nội dung tin đã thu hồi (chỉ admin)
+        ws.querySelectorAll(".chat-reveal-btn").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const id = btn.dataset.revealId;
+            if (revealedMsgIds.has(id)) revealedMsgIds.delete(id);
+            else revealedMsgIds.add(id);
+            saveSupportUiState();
+            renderAdminSupport(ws);
           });
         });
 
@@ -3682,7 +4089,7 @@
               await window.SupabaseService.recallSupportMessage(msgId, selectedChatMssv);
               renderAdminSupport(ws);
             } catch (err) {
-              alert("Lỗi thu hồi tin nhắn: " + err.message);
+              alert(err.message || "Lỗi thu hồi tin nhắn.");
               renderAdminSupport(ws);
             }
           });
@@ -3990,6 +4397,8 @@
             <h2 class="panel-title">💬 Hỗ Trợ Trực Tuyến</h2>
           </div>
 
+          ${renderMigrationBanner()}
+
           <div class="chat-box">
             <div class="chat-header">
               Nhắn tin trực tiếp với Quản trị viên (${escapeHtml(ADMIN_DISPLAY_NAME)})
@@ -3999,18 +4408,30 @@
                 myMsgs.length === 0
                   ? ""
                   : myMsgs
-                      .map(
-                        (m) => `
-                      <div class="chat-bubble ${m.sender === "student" ? "me" : "other"} ${m.text === "Đã thu hồi" ? "chat-bubble-recalled" : ""}">
-                        <div>${escapeHtml(m.text)}</div>
-                        <div class="chat-meta">${escapeHtml(m.senderName)} • ${escapeHtml(m.time)}</div>
-                      </div>
-                    `
-                      )
+                      .map((m, idx) => {
+                        const isOwn = m.sender === "student";
+                        const isRecalled = m.text === "Đã thu hồi";
+                        const dropup = idx >= myMsgs.length - 3 ? "chat-menu-dropup" : "";
+                        const menuHtml =
+                          isOwn && !isRecalled
+                            ? `
+                            <span class="chat-menu-wrap">
+                              <button type="button" class="chat-menu-btn" title="Tùy chọn tin nhắn">⋮</button>
+                              <span class="chat-menu-dropdown ${dropup} hidden">
+                                <button type="button" class="chat-menu-item btn-recall-msg" data-id="${escapeHtml(
+                                  m.id
+                                )}">Thu hồi tin nhắn</button>
+                              </span>
+                            </span>
+                          `
+                            : "";
+                        return renderChatBubbleHtml(m, { menuHtml, isAdminRole: false });
+                      })
                       .join("")
               }
             </div>
             <div class="chat-input-bar">
+              ${renderChatAttachBar("student")}
               <input id="student-chat-input" class="excel-input" style="flex:1;" type="text" placeholder="Nhập câu hỏi gửi quản trị viên..." />
               <button id="btn-student-send" class="btn-excel btn-excel-primary" type="button">Gửi tin nhắn</button>
             </div>
@@ -4018,7 +4439,10 @@
         `;
 
         const msgBox = document.getElementById("student-chat-messages");
-        if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+        if (msgBox) {
+          msgBox.scrollTop = msgBox.scrollHeight;
+          hydrateChatImages(msgBox);
+        }
 
         const inp = document.getElementById("student-chat-input");
         const sendBtn = document.getElementById("btn-student-send");
@@ -4048,6 +4472,36 @@
         inp.addEventListener("keydown", (e) => {
           if (e.key === "Enter") sendQuestion();
         });
+
+        // Nút (+): Tải tệp / Chụp hình để gửi ảnh
+        bindChatAttachBar(ws, "student", () => currentUser.mssv, () => renderStudentSupport(ws));
+
+        // Menu 3 chấm trên tin nhắn của chính mình
+        ws.querySelectorAll(".chat-menu-btn").forEach((menuBtn) => {
+          menuBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const dropdown = menuBtn.nextElementSibling;
+            const wasHidden = dropdown.classList.contains("hidden");
+            if (wasHidden) openChatDropdown(ws, dropdown, ".chat-messages");
+            else dropdown.classList.add("hidden");
+          });
+        });
+
+        ws.querySelectorAll(".btn-recall-msg").forEach((recallBtn) => {
+          recallBtn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            const msgId = recallBtn.dataset.id;
+            recallBtn.disabled = true;
+            recallBtn.textContent = "Đang thu hồi...";
+            try {
+              await window.SupabaseService.recallSupportMessage(msgId, currentUser.mssv);
+              renderStudentSupport(ws);
+            } catch (err) {
+              alert(err.message || "Lỗi thu hồi tin nhắn.");
+              renderStudentSupport(ws);
+            }
+          });
+        });
       }
 
       // === MODAL TIỆN ÍCH ===
@@ -4065,6 +4519,18 @@
         modalTitle.textContent = title;
         modalContent.innerHTML = html;
         appModal.classList.remove("hidden");
+      }
+
+      // Xem ảnh đính kèm trong tin nhắn hỗ trợ
+      function openImageViewer(url) {
+        openModal(
+          "🖼 Ảnh trong tin nhắn hỗ trợ",
+          `
+          <div style="text-align:center;">
+            <img src="${url}" alt="Ảnh tin nhắn" style="max-width:100%; max-height:70vh; border-radius:6px; border:1px solid var(--excel-border);" />
+          </div>
+          `
+        );
       }
 
       function openCertImageModal(cert) {
@@ -4164,6 +4630,11 @@
 
       // Khôi phục phiên đăng nhập Supabase khi tải lại trang
       window.addEventListener("DOMContentLoaded", async () => {
+        loadSupportUiState();
+        // Đóng menu 3 chấm khi bấm ra ngoài
+        document.addEventListener("click", () => {
+          document.querySelectorAll(".chat-menu-dropdown").forEach((d) => d.classList.add("hidden"));
+        });
         const setupNotice = document.getElementById("supabase-setup-notice");
         const btnOpenSetup = document.getElementById("btn-open-supabase-setup");
         if (setupNotice && (!window.isSupabaseConfigured || !window.isSupabaseConfigured())) {

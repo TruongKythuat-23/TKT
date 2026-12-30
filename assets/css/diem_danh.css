@@ -647,25 +647,88 @@ body {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  max-width: 82%;
+  max-width: 88%;
 }
 
 .chat-bubble-row.me {
   align-self: flex-end;
-  flex-direction: row-reverse;
 }
 
 .chat-bubble-row.other {
   align-self: flex-start;
 }
 
-.chat-bubble-row .chat-bubble {
+.chat-bubble-row .chat-bubble,
+.chat-bubble-row .chat-bubble.me,
+.chat-bubble-row .chat-bubble.other {
   max-width: 100%;
+  align-self: flex-start;
+  position: relative;
 }
 
 .chat-bubble-recalled {
   font-style: italic;
   opacity: 0.78;
+}
+
+/* Nội dung gốc của tin đã thu hồi (admin bấm Hiện) */
+.chat-recalled-original {
+  margin-top: 6px;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.72);
+  border-left: 2px solid var(--danger);
+  border-radius: 4px;
+  font-style: normal;
+  opacity: 1;
+  color: var(--text-main);
+  font-size: 13px;
+}
+
+/* Nút con mắt Hiện/Ẩn ở góc phải dưới của bong bóng tin đã thu hồi */
+.chat-reveal-btn {
+  float: right;
+  margin: 0 0 0 8px;
+  background: transparent;
+  border: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-style: normal;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 3px;
+  border-radius: 4px;
+  opacity: 1;
+  line-height: 1.3;
+}
+
+.chat-reveal-btn:hover,
+.chat-reveal-btn.active {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.chat-pin-flag {
+  font-style: normal;
+}
+
+/* Ảnh đính kèm trong tin nhắn */
+.chat-img {
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 6px;
+  border: 1px solid var(--excel-border);
+  display: block;
+  margin-top: 4px;
+  cursor: zoom-in;
+  background: #f1f5f9;
+  object-fit: contain;
+}
+
+.chat-img-error {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
+  margin-top: 4px;
 }
 
 .chat-menu-wrap {
@@ -722,6 +785,66 @@ body {
 
 .chat-menu-item:hover {
   background: var(--danger-bg);
+}
+
+/* Mục menu không màu đỏ (ghim, đánh dấu chưa đọc...) */
+.chat-menu-item.chat-menu-neutral {
+  color: var(--text-main);
+}
+
+.chat-menu-item.chat-menu-neutral:hover {
+  background: var(--excel-header-bg);
+}
+
+/* Nút (+) mở menu Tải tệp / Chụp hình */
+.chat-attach-wrap {
+  margin-top: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.chat-attach-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--excel-border);
+  background: #f8fafc;
+  color: var(--text-main);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.chat-attach-btn:hover:not(:disabled) {
+  background: var(--excel-green-light);
+  border-color: var(--excel-green);
+}
+
+.chat-attach-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.chat-attach-dropdown {
+  left: 0;
+  right: auto;
+  min-width: 150px;
+}
+
+/* Dropdown menu 3 chấm trong danh sách hội thoại */
+.thread-item .chat-menu-dropdown {
+  top: 24px;
+  right: 0;
+}
+
+/* Mở hướng lên cho các tin gần cuối khung chat (tránh bị khung cuộn cắt) */
+.chat-menu-dropdown.chat-menu-dropup {
+  top: auto;
+  bottom: 26px;
 }
 
 .bulk-table-scroll {
@@ -1098,6 +1221,24 @@ body {
 }
 
 /* === HỖ TRỢ TRỰC TUYẾN (CHAT) === */
+.support-migration-banner {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  border-radius: 6px;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+.support-migration-banner code {
+  background: rgba(146, 64, 14, 0.1);
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 12px;
+}
+
 .support-layout {
   display: grid;
   grid-template-columns: 260px 1fr;
@@ -1163,6 +1304,7 @@ body {
   border-radius: 8px;
   font-size: 13.5px;
   line-height: 1.45;
+  position: relative;
 }
 
 .chat-bubble.me {

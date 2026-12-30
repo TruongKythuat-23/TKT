@@ -49,23 +49,15 @@ chống dò MSSV/ID của người khác.
 
 ### 1.3. Server Python nội bộ (Flask)
 
-`backend/nfc_bridge_server.py` (5056), `backend/batch_upload_server.py` (5055)
-và `backend/design_server.py` (5057):
+`backend/nfc_bridge_server.py` (5056) và `backend/batch_upload_server.py` (5055):
 
 - Mặc định chỉ bind `127.0.0.1` (không lộ ra LAN). Chỉ mở LAN khi thật sự cần
-  bằng `SERVER_HOST=0.0.0.0` **và** đặt token. Với Design, dùng
-  `scripts\start_design_server_lan.bat` để tự sinh/lưu token vào
-  `.design_token` (đã nằm trong `.gitignore`) và in token ra cửa sổ server.
+  bằng `SERVER_HOST=0.0.0.0` **và** đặt token.
 - **CORS giới hạn** cho localhost, host LAN nội bộ (IP private, tên máy không
   dấu chấm, `*.local`), GitHub Pages và `null` (có thể ghi đè bằng
   `ALLOWED_ORIGINS`).
 - **Token chia sẻ** `X-Bridge-Token` cho client không phải loopback
-  (`NFC_BRIDGE_TOKEN`, `CV_SERVER_TOKEN`, `DESIGN_SERVER_TOKEN`).
-- **Design tự động kết nối:** khi mở tab Design, trang tự dò backend cùng máy
-  (`127.0.0.1:5057`) và các thiết bị/token đã lưu trước đó trong `localStorage`
-  (hoặc khai báo qua `window.DDTK_DESIGN_BACKENDS`); token chỉ gửi qua header
-  `X-Bridge-Token` tới đúng backend. Không đưa `.design_token` lên Git hay chia
-  sẻ token ra ngoài mạng nội bộ.
+  (`NFC_BRIDGE_TOKEN`, `CV_SERVER_TOKEN`).
 - **Rate limit theo IP**, giới hạn kích thước body, kiểm tra định dạng UID/NDEF,
   xác thực chữ ký ảnh (JPEG/PNG/GIF/WEBP), giới hạn danh sách sinh viên.
 - **Không trả chi tiết lỗi nội bộ** ra ngoài (chỉ log phía server).

@@ -30,6 +30,5 @@ Thumbs.db
 *.key
 *.jks
 *.keystore
-.design_token
 assets/js/students_data.local.js
 private/

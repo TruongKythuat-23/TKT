@@ -629,15 +629,31 @@
     return state.certs;
   }
 
+  // Cột mới của migration (is_pinned, recalled_original_text) có thể chưa tồn tại
+  // nếu database/supabase-support-menu-migration.sql chưa được chạy.
+  let supportSchemaHasExtras = true;
+
+  function isMissingColumnError(err) {
+    const msg = String((err && err.message) || "");
+    return /in the schema cache|Could not find the '.+' column/i.test(msg);
+  }
+
+  const CHAT_BASE_COLUMNS = "id, mssv, sender, sender_name, message_text, sent_at_text, created_at";
+  const CHAT_FULL_COLUMNS = CHAT_BASE_COLUMNS + ", recalled_original_text, is_pinned";
+
+  const MIGRATION_HINT =
+    "Hãy mở Supabase Dashboard → SQL Editor → chạy file database/supabase-support-menu-migration.sql rồi tải lại trang (F5).";
+
   async function fetchChats() {
     const client = getClient();
     const all = [];
     let from = 0;
+    let selectCols = supportSchemaHasExtras ? CHAT_FULL_COLUMNS : CHAT_BASE_COLUMNS;
 
     while (true) {
       let query = client
         .from("support_messages")
-        .select("id, mssv, sender, sender_name, message_text, sent_at_text, created_at")
+        .select(selectCols)
         .order("created_at", { ascending: true })
         .range(from, from + PAGE_SIZE - 1);
 
@@ -646,7 +662,15 @@
       }
 
       const { data, error } = await query;
-      if (error) throw new Error("Lỗi tải tin nhắn hỗ trợ: " + error.message);
+      if (error) {
+        // Migration chưa chạy -> tải bằng cột cơ bản để hội thoại vẫn hiển thị được.
+        if (selectCols !== CHAT_BASE_COLUMNS && isMissingColumnError(error)) {
+          supportSchemaHasExtras = false;
+          selectCols = CHAT_BASE_COLUMNS;
+          continue;
+        }
+        throw new Error("Lỗi tải tin nhắn hỗ trợ: " + error.message);
+      }
       if (!data || data.length === 0) break;
       all.push(...data);
       if (data.length < PAGE_SIZE) break;
@@ -662,7 +686,9 @@
         senderName: m.sender_name,
         text: m.message_text,
         time: m.sent_at_text,
-        created_at: m.created_at
+        created_at: m.created_at,
+        originalText: m.recalled_original_text || null,
+        isPinned: Boolean(m.is_pinned)
       });
     }
     state.chats = map;
@@ -965,10 +991,52 @@
     }
   }
 
-  async function compressImageToBlob(file, maxDim = 1400, quality = 0.85) {
-    validateCertFile(file);
+  // === ẢNH HỖ TRỢ: chấp nhận MỌI file ảnh ===
+  const SUPPORT_IMAGE_MAX_BYTES = 10 * 1024 * 1024; // 10MB (giới hạn bucket support-images)
+  const SUPPORT_IMAGE_EXTS = [
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif",
+    "tif", "tiff", "svg", "ico", "jfif"
+  ];
+
+  function inferImageMime(file) {
+    const type = (file.type || "").toLowerCase();
+    if (type.startsWith("image/")) return type;
+    const ext = String(file.name || "").split(".").pop().toLowerCase();
+    const map = {
+      jpg: "image/jpeg", jpeg: "image/jpeg", jfif: "image/jpeg",
+      png: "image/png", webp: "image/webp", gif: "image/gif",
+      bmp: "image/bmp", heic: "image/heic", heif: "image/heif",
+      avif: "image/avif", tif: "image/tiff", tiff: "image/tiff",
+      svg: "image/svg+xml", ico: "image/x-icon"
+    };
+    return map[ext] || "application/octet-stream";
+  }
+
+  function validateSupportImageFile(file) {
+    const type = (file.type || "").toLowerCase();
+    const ext = String(file.name || "").split(".").pop().toLowerCase();
+    const isImage = type.startsWith("image/") || SUPPORT_IMAGE_EXTS.includes(ext);
+    if (!isImage) {
+      throw new Error(`"${file.name}" không phải file ảnh. Chỉ chấp nhận file ảnh (JPG, PNG, WEBP, GIF, BMP, HEIC, AVIF...).`);
+    }
+    if (file.size > SUPPORT_IMAGE_MAX_BYTES) {
+      throw new Error(`File "${file.name}" vượt quá giới hạn 10MB.`);
+    }
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Không đọc được file ảnh."));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function compressImageToBlob(file, maxDim = 1400, quality = 0.85, validateFn = validateCertFile) {
+    validateFn(file);
     if (file.size <= 250 * 1024) {
-      return { blob: file, mimeType: file.type };
+      return { blob: file, mimeType: inferImageMime(file) };
     }
     return new Promise((resolve) => {
       const reader = new FileReader();
@@ -996,17 +1064,17 @@
               if (outBlob && outBlob.size < file.size) {
                 resolve({ blob: outBlob, mimeType: "image/jpeg" });
               } else {
-                resolve({ blob: file, mimeType: file.type });
+                resolve({ blob: file, mimeType: inferImageMime(file) });
               }
             },
             "image/jpeg",
             quality
           );
         };
-        img.onerror = () => resolve({ blob: file, mimeType: file.type });
+        img.onerror = () => resolve({ blob: file, mimeType: inferImageMime(file) });
         img.src = reader.result;
       };
-      reader.onerror = () => resolve({ blob: file, mimeType: file.type });
+      reader.onerror = () => resolve({ blob: file, mimeType: inferImageMime(file) });
       reader.readAsDataURL(file);
     });
   }
@@ -1223,24 +1291,191 @@
 
   async function recallSupportMessage(messageId, mssv) {
     const client = getClient();
-    const { data, error } = await client
+    // Lấy nội dung gốc trước khi thu hồi để admin có thể xem lại qua icon mắt.
+    const { data: existing } = await client
       .from("support_messages")
-      .update({ message_text: "Đã thu hồi" })
+      .select("message_text, mssv")
       .eq("id", messageId)
-      .select("id, mssv, sender, sender_name, message_text, sent_at_text, created_at")
-      .single();
+      .maybeSingle();
+    const originalText = existing ? existing.message_text : null;
+    const targetMssv = (existing && existing.mssv) || mssv;
+
+    // Dùng .select() dạng mảng (không .single()) để nhận diện rõ
+    // "UPDATE khớp 0 dòng" = RLS chặn quyền, thay vì lỗi JSON khó hiểu.
+    const doUpdate = (payload, cols) =>
+      client.from("support_messages").update(payload).eq("id", messageId).select(cols);
+
+    let res = null;
+    let usedFullColumns = false;
+
+    if (supportSchemaHasExtras) {
+      // Thu hồi có lưu nội dung gốc (cần cột recalled_original_text của migration).
+      res = await doUpdate({ message_text: "Đã thu hồi", recalled_original_text: originalText }, CHAT_FULL_COLUMNS);
+      if (res.error && isMissingColumnError(res.error)) {
+        supportSchemaHasExtras = false;
+        res = null;
+      } else {
+        usedFullColumns = true;
+      }
+    }
+
+    if (!res) {
+      // Chưa chạy migration => thu hồi không lưu nội dung gốc (vẫn hoạt động bình thường).
+      res = await doUpdate({ message_text: "Đã thu hồi" }, CHAT_BASE_COLUMNS);
+    }
+
+    const error = res.error;
+    const rows = res.data || [];
 
     if (error) throw new Error("Lỗi thu hồi tin nhắn: " + error.message);
+    if (rows.length === 0) {
+      // UPDATE chạy thành công nhưng không dòng nào được phép sửa => thiếu policy của migration.
+      throw new Error(
+        "Không thu hồi được tin nhắn: tài khoản này chưa có quyền thu hồi trên Supabase. " + MIGRATION_HINT
+      );
+    }
 
-    const targetMssv = mssv || data?.mssv;
+    const savedOriginal = usedFullColumns;
+
     if (targetMssv && state.chats[targetMssv]) {
       const idx = state.chats[targetMssv].findIndex((m) => m.id === messageId);
       if (idx >= 0) {
         state.chats[targetMssv][idx].text = "Đã thu hồi";
+        state.chats[targetMssv][idx].originalText = savedOriginal ? originalText : null;
       }
     }
     scheduleUiRefresh();
-    return data;
+    return rows[0];
+  }
+
+  async function deleteSupportMessage(messageId, mssv) {
+    const client = getClient();
+    const { data, error } = await client
+      .from("support_messages")
+      .delete()
+      .eq("id", messageId)
+      .select("id");
+
+    if (error) throw new Error("Lỗi xóa tin nhắn: " + error.message);
+    if (!data || data.length === 0) {
+      throw new Error("Không xóa được tin nhắn (bạn không có quyền). " + MIGRATION_HINT);
+    }
+
+    if (state.chats[mssv]) {
+      state.chats[mssv] = state.chats[mssv].filter((m) => m.id !== messageId);
+    }
+    scheduleUiRefresh();
+    return { deleted: messageId };
+  }
+
+  async function togglePinSupportMessage(messageId, mssv) {
+    const client = getClient();
+
+    if (!supportSchemaHasExtras) {
+      throw new Error(
+        "Chức năng ghim tin nhắn cần chạy file database/supabase-support-menu-migration.sql (thiếu cột is_pinned)."
+      );
+    }
+
+    const { data: existing, error: fetchErr } = await client
+      .from("support_messages")
+      .select("is_pinned")
+      .eq("id", messageId)
+      .maybeSingle();
+
+    if (fetchErr && isMissingColumnError(fetchErr)) {
+      supportSchemaHasExtras = false;
+      throw new Error(
+        "Chức năng ghim tin nhắn cần chạy file database/supabase-support-menu-migration.sql (thiếu cột is_pinned)."
+      );
+    }
+
+    const next = !Boolean(existing && existing.is_pinned);
+
+    const { data: rows, error } = await client
+      .from("support_messages")
+      .update({ is_pinned: next })
+      .eq("id", messageId)
+      .select("id, is_pinned");
+
+    if (error) throw new Error("Lỗi ghim tin nhắn: " + error.message);
+    if (!rows || rows.length === 0) {
+      throw new Error("Không ghim được tin nhắn (bạn không có quyền). " + MIGRATION_HINT);
+    }
+
+    if (state.chats[mssv]) {
+      const idx = state.chats[mssv].findIndex((m) => m.id === messageId);
+      if (idx >= 0) state.chats[mssv][idx].isPinned = next;
+    }
+    scheduleUiRefresh();
+    return rows[0];
+  }
+
+  // Tải ảnh trong hỗ trợ. Ưu tiên lên bucket support-images; nếu bucket chưa tồn tại
+  // (chưa chạy migration) hoặc bị chính sách chặn thì nhúng ảnh vào tin nhắn (Data URL).
+  async function uploadSupportImage(mssv, file) {
+    const client = getClient();
+    const bucket = "support-images";
+    const { blob, mimeType } = await compressImageToBlob(file, 1600, 0.85, validateSupportImageFile);
+    const safeName = sanitizeStorageFileName(file.name);
+    const storagePath = `${mssv}/support/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${safeName}`;
+
+    const { error: upErr } = await client.storage.from(bucket).upload(storagePath, blob, {
+      contentType: mimeType,
+      upsert: false
+    });
+
+    // Thành công => trả về đường dẫn storage (link tạm tạo lúc hiển thị).
+    if (!upErr) return storagePath;
+
+    // Bucket "support-images" chưa được tạo (chưa chạy migration) => nhúng ảnh vào tin nhắn.
+    console.warn("[support-images] Upload lỗi, chuyển sang nhúng ảnh vào tin nhắn:", upErr.message);
+    const dataUrl = await blobToDataUrl(blob);
+    if (dataUrl.length > 6 * 1024 * 1024) {
+      throw new Error(
+        `Ảnh "${file.name}" quá lớn để gửi kèm tin nhắn. Hãy nén ảnh nhỏ hơn hoặc chạy file ` +
+          `database/supabase-support-menu-migration.sql để tạo bucket support-images (giới hạn 10MB).`
+      );
+    }
+    return dataUrl;
+  }
+
+  // Lấy link hiển thị ảnh: Data URL trả về nguyên bản; đường dẫn storage => signed URL (có cache).
+  const supportImageUrlCache = new Map(); // storagePath -> { url, expiresAt }
+
+  async function getSupportImageUrl(token) {
+    if (!token) return null;
+    if (typeof token === "string" && token.startsWith("data:")) return token;
+
+    const cached = supportImageUrlCache.get(token);
+    if (cached && cached.expiresAt - Date.now() > 60 * 1000) return cached.url;
+
+    const client = getClient();
+    const { data, error } = await client.storage.from("support-images").createSignedUrl(token, 3600);
+    if (error || !data?.signedUrl) return null;
+
+    supportImageUrlCache.set(token, {
+      url: data.signedUrl,
+      expiresAt: Date.now() + 3600 * 1000
+    });
+    return data.signedUrl;
+  }
+
+  // Xóa toàn bộ hội thoại hỗ trợ của một sinh viên (chỉ admin).
+  async function deleteSupportThread(mssv) {
+    const client = getClient();
+    const { data, error } = await client
+      .from("support_messages")
+      .delete()
+      .eq("mssv", mssv)
+      .select("mssv");
+    if (error) throw new Error("Lỗi xóa hội thoại: " + error.message);
+    if (!data || data.length === 0) {
+      throw new Error("Không xóa được hội thoại (bạn không có quyền). " + MIGRATION_HINT);
+    }
+    state.chats[mssv] = [];
+    scheduleUiRefresh();
+    return { deleted: mssv };
   }
 
   async function logActivity(action, target, details) {
@@ -1390,11 +1625,13 @@
         senderName: newRow.sender_name,
         text: newRow.message_text,
         time: newRow.sent_at_text,
-        created_at: newRow.created_at
+        created_at: newRow.created_at,
+        originalText: newRow.recalled_original_text || null,
+        isPinned: Boolean(newRow.is_pinned)
       };
-      if (!state.chats[newRow.mssv].some((m) => m.id === msg.id)) {
-        state.chats[newRow.mssv].push(msg);
-      }
+      const idx = state.chats[newRow.mssv].findIndex((m) => m.id === msg.id);
+      if (idx >= 0) state.chats[newRow.mssv][idx] = msg;
+      else state.chats[newRow.mssv].push(msg);
     }
     scheduleUiRefresh();
   }
@@ -1535,6 +1772,12 @@
     sendSupportMessage,
     sendBulkSupportMessages,
     recallSupportMessage,
+    deleteSupportMessage,
+    togglePinSupportMessage,
+    deleteSupportThread,
+    getSupportImageUrl,
+    hasSupportExtras: () => supportSchemaHasExtras,
+    uploadSupportImage,
     subscribeRealtime,
     cleanupRealtime
   };
