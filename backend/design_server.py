@@ -4,15 +4,25 @@ Chạy cục bộ trên Windows (mặc định http://127.0.0.1:5057):
 
     python backend/design_server.py
 
+Để nhiều laptop có Adobe Illustrator cùng phục vụ trang web (qua LAN), chạy
+trên từng laptop:
+
+    scripts\\start_design_server_lan.bat
+
+hoặc đặt thủ công ``SERVER_HOST=0.0.0.0`` và ``DESIGN_SERVER_TOKEN=<token>``.
+Trang Design lưu danh sách nhiều thiết bị (địa chỉ + token) để chuyển qua lại.
+
 Backend điều khiển Adobe Illustrator qua COM Automation + ExtendScript (JSX),
 đọc Excel bằng openpyxl, xuất PNG và đóng gói RAR bằng WinRAR (Rar.exe).
 Trình duyệt (kể cả khi website deploy trên GitHub Pages) chỉ giao tiếp với
 backend này qua HTTP API; không truy cập trực tiếp ổ đĩa máy chủ.
 
 Lớp bảo mật dùng chung với các server hiện có (security_utils.py):
-- Chỉ lắng nghe loopback (SERVER_HOST để đổi).
-- CORS giới hạn origin localhost / GitHub Pages (ALLOWED_ORIGINS để thêm).
-- Token chia sẻ tuỳ chọn ``DESIGN_SERVER_TOKEN`` qua header ``X-Bridge-Token``.
+- Mặc định chỉ lắng nghe loopback; bật LAN bằng SERVER_HOST=0.0.0.0.
+- CORS giới hạn origin localhost / LAN nội bộ / GitHub Pages
+  (ALLOWED_ORIGINS để thêm tên miền khác).
+- Token chia sẻ ``DESIGN_SERVER_TOKEN`` qua header ``X-Bridge-Token``
+  (bắt buộc với client không phải loopback).
 - Giới hạn tần suất gọi API và dung lượng tệp tải lên.
 """
 
@@ -22,6 +32,8 @@ import atexit
 import logging
 import os
 import re
+import secrets
+import socket
 import sys
 import tempfile
 from functools import wraps
@@ -37,6 +49,7 @@ from design.engine import DesignEngine, DesignError  # noqa: E402
 from security_utils import (  # noqa: E402
     SlidingWindowLimiter,
     clean_text,
+    configured_token,
     install_cors,
     install_security,
     is_origin_allowed,
@@ -139,6 +152,8 @@ def create_app(work_dir: str | None = None) -> Flask:
             "ok": True,
             "service": "DiemdanhTKT Design Backend",
             "version": "1.0.0",
+            "device_name": os.environ.get("DESIGN_DEVICE_NAME") or socket.gethostname(),
+            "token_required": bool(configured_token("DESIGN_SERVER")),
             "winrar": bool(engine.has_winrar),
             "pywin32": bool(engine.has_pywin32),
         }
@@ -312,11 +327,76 @@ def create_app(work_dir: str | None = None) -> Flask:
     return app
 
 
+def _lan_addresses() -> list[str]:
+    """Các địa chỉ IPv4 nội bộ để in hướng dẫn kết nối từ máy khác."""
+    addresses: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = str(info[4][0])
+            if ip and not ip.startswith("127.") and ip not in addresses:
+                addresses.append(ip)
+    except OSError:
+        pass
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("8.8.8.8", 80))
+            ip = str(probe.getsockname()[0])
+            if ip and not ip.startswith("127.") and ip not in addresses:
+                addresses.insert(0, ip)
+        finally:
+            probe.close()
+    except OSError:
+        pass
+    return addresses
+
+
+def _ensure_lan_token() -> str:
+    """Đọc hoặc tự sinh token lưu bền trong ``.design_token`` cho chế độ LAN."""
+    token = configured_token("DESIGN_SERVER")
+    if token:
+        return token
+    if (os.environ.get("DESIGN_AUTO_TOKEN") or "1").strip() == "0":
+        return ""
+    token_file = os.path.join(os.path.dirname(BASE_DIR), ".design_token")
+    try:
+        if os.path.isfile(token_file):
+            with open(token_file, "r", encoding="utf-8") as fh:
+                token = fh.read().strip()
+        if not token:
+            token = secrets.token_urlsafe(18)
+            with open(token_file, "w", encoding="utf-8") as fh:
+                fh.write(token + "\n")
+        os.environ["DESIGN_SERVER_TOKEN"] = token
+    except OSError as exc:
+        logging.warning("Không đọc/ghi được .design_token: %s", exc)
+    return token
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     port = int(os.environ.get("DESIGN_SERVER_PORT", "5057"))
     host = server_host("127.0.0.1")
+    lan_mode = host in ("0.0.0.0", "::") or not (
+        host == "localhost" or host == "::1" or host.startswith("127.")
+    )
+    if lan_mode:
+        _ensure_lan_token()
     application = create_app()
+    token = configured_token("DESIGN_SERVER")
     print(f"[Design] DiemdanhTKT Design Backend đang chạy tại http://{host}:{port}")
+    print(f"[Design] Thiết bị: {os.environ.get('DESIGN_DEVICE_NAME') or socket.gethostname()}")
+    if lan_mode:
+        for ip in _lan_addresses():
+            print(f"[Design] Máy khác trong LAN có thể kết nối: http://{ip}:{port}")
+        if token:
+            print(f"[Design] Token truy cập (X-Bridge-Token): {token}")
+        else:
+            print(
+                "[Design] CẢNH BÁO: chưa đặt DESIGN_SERVER_TOKEN — máy khác sẽ bị từ chối (401). "
+                "Hãy chạy scripts\\start_design_server_lan.bat hoặc đặt biến môi trường DESIGN_SERVER_TOKEN."
+            )
+    else:
+        print("[Design] Chỉ nhận kết nối từ máy này. Cần nhiều laptop/LAN? Chạy scripts\\start_design_server_lan.bat.")
     print("[Design] Nhấn Ctrl+C để dừng. Yêu cầu: Windows + Adobe Illustrator + WinRAR (Rar.exe).")
     application.run(host=host, port=port, debug=False, threaded=True)

@@ -13,6 +13,7 @@ Nothing here requires a database; state is kept in memory per process.
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import os
 import threading
 import time
@@ -38,8 +39,25 @@ def allowed_origins() -> List[str]:
     return [item.strip() for item in raw.split(",") if item.strip()] if raw else []
 
 
+def _is_local_or_lan_host(host: str) -> bool:
+    """True for loopback, private/LAN IPs and local-only hostnames."""
+    host = (host or "").strip().lower()
+    if not host:
+        return False
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost"):
+        return True
+    # Tên máy nội bộ (không có dấu chấm) hoặc tên miền mDNS .local.
+    if "." not in host or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
+
+
 def is_origin_allowed(origin: str) -> bool:
-    """Allow file:// (null), localhost and GitHub Pages by default."""
+    """Allow file:// (null), localhost/LAN hosts and GitHub Pages by default."""
     if not origin:
         return False
     if origin == "null":
@@ -51,7 +69,7 @@ def is_origin_allowed(origin: str) -> bool:
     if parsed.scheme not in ("http", "https"):
         return False
     host = (parsed.hostname or "").lower()
-    if host in ("localhost", "127.0.0.1", "::1"):
+    if _is_local_or_lan_host(host):
         return True
     if parsed.scheme == "https" and host.endswith(".github.io"):
         return True

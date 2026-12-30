@@ -10,6 +10,8 @@
   if (window.DesignStudio) return;
 
   const DEFAULT_BASE = "http://127.0.0.1:5057";
+  const DEVICE_STORAGE_KEY = "ddtk_design_devices";
+  const DEVICE_ACTIVE_KEY = "ddtk_design_active_device";
   const FIELD_ORDER = ["name", "mssv", "lop"];
   const FIELD_META = {
     name: { label: "Họ và tên", short: "Họ tên", cls: "field-name", color: "#2563eb" },
@@ -35,12 +37,15 @@
     winResizeHandler: null,
     baseUrl: DEFAULT_BASE,
     token: "",
+    devices: [],
+    activeDeviceId: "",
+    autoTimer: null,
+    autoPromise: null,
     designName: "",
     history: [],
     health: null,
     lastHealthError: "",
     online: false,
-    pickerHealth: "idle",
     snapshot: null,
     sourceSig: "",
     students: [],
@@ -210,18 +215,197 @@
     }
   }
 
-  function normalizeBaseUrl(value) {
+  function parseBaseUrl(value) {
     let url = String(value || "").trim();
-    if (!url) url = DEFAULT_BASE;
-    url = url.replace(/\/+$/, "");
-    if (!/^https?:\/\/[^\s/]+/i.test(url)) return "";
-    return url;
+    if (!url) return "";
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = "http://" + url;
+    if (/\s/.test(url)) return "";
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      if (!parsed.hostname) return "";
+      if (parsed.search || parsed.hash) return "";
+      return (parsed.origin + parsed.pathname.replace(/\/+$/, "")).replace(/\/+$/, "");
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function normalizeBaseUrl(value) {
+    return parseBaseUrl(value) || DEFAULT_BASE;
+  }
+
+  function hostOfBaseUrl(baseUrl) {
+    const m = /^https?:\/\/([^/:?#]+)/i.exec(String(baseUrl || ""));
+    return m ? m[1] : "";
+  }
+
+  function isLoopbackHost(host) {
+    const h = String(host || "").toLowerCase().replace(/^\[|\]$/g, "");
+    return h === "localhost" || h === "::1" || h === "127.0.0.1" || h.indexOf("127.") === 0 || /\.localhost$/.test(h);
+  }
+
+  function isHttpsToLanHttp(baseUrl) {
+    try {
+      const proto = String((window.location && window.location.protocol) || "");
+      if (proto !== "https:") return false;
+      const parsed = new URL(baseUrl);
+      if (parsed.protocol !== "http:") return false;
+      return !isLoopbackHost(parsed.hostname);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function mixedContentHint() {
+    return isHttpsToLanHttp(S.baseUrl)
+      ? " Trang web đang mở bằng HTTPS nên trình duyệt chặn gọi HTTP tới địa chỉ LAN; hãy mở trang web bằng HTTP (file index.html hoặc máy chủ nội bộ)."
+      : "";
+  }
+
+  function defaultDeviceBase() {
+    try {
+      const loc = window.location || {};
+      const host = String(loc.hostname || "");
+      const proto = String(loc.protocol || "");
+      if (
+        proto === "http:" &&
+        host &&
+        host !== "localhost" &&
+        host !== "127.0.0.1" &&
+        !/^127\./.test(host) &&
+        !/\.github\.io$/i.test(host)
+      ) {
+        return parseBaseUrl("http://" + host + ":5057") || DEFAULT_BASE;
+      }
+    } catch (e) { /* ignore */ }
+    return DEFAULT_BASE;
+  }
+
+  function defaultDeviceName(baseUrl) {
+    const base = normalizeBaseUrl(baseUrl);
+    if (base === DEFAULT_BASE) return "Máy này (127.0.0.1)";
+    const host = hostOfBaseUrl(base);
+    return host ? ("Laptop " + host) : "Thiết bị Design";
+  }
+
+  function makeDeviceId() {
+    return "dev-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+  }
+
+  function sanitizeDevice(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const baseUrl = parseBaseUrl(raw.baseUrl || raw.base || "");
+    if (!baseUrl) return null;
+    const host = hostOfBaseUrl(baseUrl);
+    let name = String(raw.name || "").trim().slice(0, 60);
+    if (!name) name = host ? ("Laptop " + host) : "Thiết bị Design";
+    const token = String(raw.token || "").trim().slice(0, 200);
+    const id = String(raw.id || "").trim().slice(0, 80) || makeDeviceId();
+    return { id: id, name: name, baseUrl: baseUrl, token: token };
+  }
+
+  function getActiveDevice() {
+    for (let i = 0; i < S.devices.length; i += 1) {
+      if (S.devices[i].id === S.activeDeviceId) return S.devices[i];
+    }
+    return S.devices[0] || null;
+  }
+
+  function saveConnectedBackend(cand) {
+    storageSet("ddtk_design_base", S.baseUrl);
+    storageSet("ddtk_design_token", S.token || "");
+    if (isLoopbackHost(hostOfBaseUrl(cand.baseUrl))) {
+      storageSet("ddtk_design_local_token", cand.token || "");
+    }
+    if (!S.devices.length) return;
+    let match = null;
+    S.devices.forEach(function (d) {
+      if (d.baseUrl !== S.baseUrl) return;
+      if (!match || d.token === S.token) match = d;
+    });
+    if (!match) return;
+    S.activeDeviceId = match.id;
+    storageSetJson(DEVICE_STORAGE_KEY, S.devices);
+    storageSet(DEVICE_ACTIVE_KEY, match.id);
+  }
+
+  function buildAutoCandidates() {
+    const list = [];
+    const seen = new Set();
+    function add(baseUrl, token, name) {
+      const base = parseBaseUrl(baseUrl);
+      if (!base) return;
+      const tok = String(token || "").trim().slice(0, 200);
+      const key = base + "\n" + tok;
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push({
+        baseUrl: base,
+        token: tok,
+        name: String(name || "").trim().slice(0, 60) || defaultDeviceName(base)
+      });
+    }
+    // Ưu tiên backend chạy ngay trên máy đang mở web.
+    add(DEFAULT_BASE, "");
+    add("http://localhost:5057", "");
+    try {
+      const loc = window.location || {};
+      if (String(loc.protocol || "") === "http:" && loc.hostname &&
+          loc.hostname !== "localhost" && loc.hostname !== "127.0.0.1" &&
+          !/\.github\.io$/i.test(loc.hostname)) {
+        add("http://" + loc.hostname + ":5057", "");
+      }
+    } catch (e) { /* ignore */ }
+    // Nếu máy này dùng chế độ LAN có token (đã lưu trước đó), thử kèm token.
+    try {
+      const localToken = storageGet("ddtk_design_local_token", "");
+      if (localToken) {
+        add(DEFAULT_BASE, localToken);
+        add("http://localhost:5057", localToken);
+      }
+    } catch (e) { /* ignore */ }
+    const active = getActiveDevice();
+    const ordered = [];
+    if (active) ordered.push(active);
+    S.devices.forEach(function (d) { if (d !== active) ordered.push(d); });
+    ordered.forEach(function (d) { add(d.baseUrl, d.token, d.name); });
+    add(S.baseUrl, S.token);
+    add(storageGet("ddtk_design_base", ""), storageGet("ddtk_design_token", ""));
+    try {
+      if (Array.isArray(window.DDTK_DESIGN_BACKENDS)) {
+        window.DDTK_DESIGN_BACKENDS.forEach(function (item) {
+          if (typeof item === "string") add(item, "");
+          else if (item && typeof item === "object") add(item.baseUrl || item.base, item.token, item.name);
+        });
+      }
+    } catch (e) { /* ignore */ }
+    return list;
   }
 
   function loadPrefs() {
-    const savedBase = storageGet("ddtk_design_base", DEFAULT_BASE);
-    S.baseUrl = normalizeBaseUrl(savedBase) || DEFAULT_BASE;
-    S.token = storageGet("ddtk_design_token", "");
+    const savedBase = parseBaseUrl(storageGet("ddtk_design_base", ""));
+    const legacyToken = storageGet("ddtk_design_token", "");
+    S.baseUrl = savedBase || defaultDeviceBase();
+    S.token = legacyToken;
+    const rawDevices = storageGetJson(DEVICE_STORAGE_KEY, null);
+    let devices = [];
+    if (Array.isArray(rawDevices)) {
+      devices = rawDevices.map(sanitizeDevice).filter(function (d) { return !!d; });
+    }
+    const seenIds = new Set();
+    devices.forEach(function (d) {
+      while (seenIds.has(d.id)) d.id = makeDeviceId();
+      seenIds.add(d.id);
+    });
+    S.devices = devices;
+    let activeId = storageGet(DEVICE_ACTIVE_KEY, "");
+    if (!devices.some(function (d) { return d.id === activeId; })) activeId = devices.length ? devices[0].id : "";
+    S.activeDeviceId = activeId;
+    S.autoTimer = null;
+    S.autoPromise = null;
+    storageSet("ddtk_design_base", S.baseUrl);
+    storageSet("ddtk_design_token", S.token || "");
     S.designName = storageGet("ddtk_design_name", "");
     const hist = storageGetJson("ddtk_design_history", []);
     S.history = Array.isArray(hist) ? hist.filter(function (x) { return typeof x === "string" && x.trim(); }).slice(0, 12) : [];
@@ -273,7 +457,7 @@
       throw createNetError(
         aborted
           ? "Máy chủ Design phản hồi quá lâu. Vui lòng kiểm tra cửa sổ Adobe Illustrator rồi thử lại."
-          : "Không kết nối được backend Design tại " + S.baseUrl + ". Hãy kiểm tra server đang chạy (scripts\\start_design_server.bat)."
+          : "Không kết nối được backend Design tại " + S.baseUrl + ". Hãy kiểm tra máy đã chạy scripts\\start_design_server.bat." + mixedContentHint()
       );
     }
     if (timer) clearTimeout(timer);
@@ -308,7 +492,7 @@
       if (timer) clearTimeout(timer);
       throw createNetError(err && err.name === "AbortError"
         ? "Tải dữ liệu quá lâu từ backend Design."
-        : "Không kết nối được backend Design tại " + S.baseUrl + ".");
+        : "Không kết nối được backend Design tại " + S.baseUrl + "." + mixedContentHint());
     }
     if (timer) clearTimeout(timer);
     if (!resp.ok) {
@@ -334,7 +518,7 @@
     } catch (err) {
       S.online = false;
       if (err && err.status === 401) {
-        S.lastHealthError = "Backend yêu cầu mã truy cập (DESIGN_SERVER_TOKEN) đúng hoặc chưa được nhập.";
+        S.lastHealthError = "Backend yêu cầu mã truy cập (DESIGN_SERVER_TOKEN).";
       } else {
         S.lastHealthError = (err && err.message) || "";
       }
@@ -381,7 +565,7 @@
       handleOnline(false);
       toast("error", err.message || "Không kết nối được backend Design.");
     } else if (err.status === 401) {
-      toast("error", "Backend yêu cầu mã truy cập (DESIGN_SERVER_TOKEN). Hãy nhập đúng token trong Cấu hình kết nối.");
+      toast("error", "Backend yêu cầu mã truy cập (DESIGN_SERVER_TOKEN). Hãy chạy scripts\\start_design_server.bat hoặc kiểm tra cấu hình token.");
     } else {
       toast("error", err.message || "Đã xảy ra lỗi khi xử lý yêu cầu.");
     }
@@ -445,74 +629,138 @@
     renderPickerHistory();
   }
 
-  function updatePickerHealthUI() {
-    const el = $("#ds-picker-health", S.root);
-    if (!el) return;
-    const state = S.pickerHealth;
-    el.className = "ds-picker-health" + (state === "checking" ? " is-checking" : state === "ok" ? " is-ok" : state === "err" ? " is-err" : "");
-    let text = "Đang kiểm tra kết nối backend tại " + S.baseUrl + "…";
-    if (state === "ok") {
-      const ver = (S.health && S.health.version) ? " • phiên bản " + S.health.version : "";
-      text = "Backend Design đã sẵn sàng tại " + S.baseUrl + ver + ".";
-    } else if (state === "err") {
-      let extra = "";
-      if (S.lastHealthError && S.lastHealthError.indexOf("Không kết nối được") === -1) extra = " (" + S.lastHealthError + ")";
-      text = "Chưa kết nối được backend Design" + extra + ". Hãy chạy scripts\\start_design_server.bat hoặc python backend/design_server.py trên máy Windows có Adobe Illustrator.";
-    }
-    el.innerHTML =
-      '<span class="ds-dot"></span><span>' + esc(text) + "</span>" +
-      '<button type="button" class="ds-link-btn" data-action="picker-check-health"' + (state === "checking" ? " disabled" : "") + ">Kiểm tra lại</button>";
-  }
-
-  function readPickerConfig(showErrors) {
-    const nameInput = $("#ds-picker-name", S.root);
-    const baseInput = $("#ds-picker-base", S.root);
-    const tokenInput = $("#ds-picker-token", S.root);
-    const errEl = $("#ds-picker-error", S.root);
-    const rawName = nameInput ? String(nameInput.value || "").trim() : "";
-    const rawBase = baseInput ? String(baseInput.value || "").trim() : S.baseUrl;
-    const base = normalizeBaseUrl(rawBase);
-    const token = tokenInput ? String(tokenInput.value || "").trim() : S.token;
-    if (errEl) errEl.textContent = "";
-    if (!base) {
-      if (errEl && showErrors) errEl.textContent = "Địa chỉ backend không hợp lệ. Ví dụ đúng: http://127.0.0.1:5057";
+  async function probeBackend(cand, timeoutMs, controllers) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    if (controller) controllers.push(controller);
+    const timer = controller
+      ? setTimeout(function () { try { controller.abort(); } catch (e) { /* ignore */ } }, timeoutMs)
+      : null;
+    try {
+      const headers = {};
+      if (cand.token) headers["X-Bridge-Token"] = cand.token;
+      const opts = { method: "GET", headers: headers, cache: "no-store" };
+      if (controller) opts.signal = controller.signal;
+      const resp = await fetch(cand.baseUrl + "/health", opts);
+      if (!resp.ok) return null;
+      const ct = resp.headers.get("content-type") || "";
+      if (ct.indexOf("application/json") === -1) return null;
+      const data = await resp.json();
+      if (!data || data.ok !== true) return null;
+      return { cand: cand, data: data };
+    } catch (e) {
       return null;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    if (baseInput) baseInput.value = base;
-    S.baseUrl = base;
-    S.token = token;
-    storageSet("ddtk_design_base", base);
-    storageSet("ddtk_design_token", token);
-    return { name: rawName, base: base, token: token, errEl: errEl };
   }
 
-  async function checkPickerHealth() {
+  function firstBackendHit(promises) {
+    return new Promise(function (resolve) {
+      let remaining = promises.length;
+      let done = false;
+      if (!remaining) {
+        resolve(null);
+        return;
+      }
+      promises.forEach(function (p) {
+        p.then(function (hit) {
+          if (done) return;
+          if (hit) {
+            done = true;
+            resolve(hit);
+            return;
+          }
+          remaining -= 1;
+          if (remaining === 0) {
+            done = true;
+            resolve(null);
+          }
+        }, function () {
+          if (done) return;
+          remaining -= 1;
+          if (remaining === 0) {
+            done = true;
+            resolve(null);
+          }
+        });
+      });
+    });
+  }
+
+  function autoConnectBackend() {
+    if (S.autoPromise) return S.autoPromise;
+    const candidates = buildAutoCandidates();
+    if (!candidates.length) {
+      candidates.push({ baseUrl: DEFAULT_BASE, token: "", name: defaultDeviceName(DEFAULT_BASE) });
+    }
+    const controllers = [];
+    const probes = candidates.map(function (c) { return probeBackend(c, 2500, controllers); });
+    const promise = (async function () {
+      const hit = await firstBackendHit(probes);
+      controllers.forEach(function (c) { try { c.abort(); } catch (e) { /* ignore */ } });
+      if (hit) {
+        S.baseUrl = hit.cand.baseUrl;
+        S.token = hit.cand.token || "";
+        S.health = hit.data || null;
+        S.online = true;
+        S.lastHealthError = "";
+        saveConnectedBackend(hit.cand);
+        return true;
+      }
+      S.online = false;
+      S.health = null;
+      if (!S.lastHealthError || S.lastHealthError.indexOf("Không kết nối được") !== -1) {
+        S.lastHealthError = "Không kết nối được backend Design.";
+      }
+      return false;
+    })();
+    S.autoPromise = promise;
+    promise.then(function () {
+      if (S.autoPromise === promise) S.autoPromise = null;
+    }, function () {
+      if (S.autoPromise === promise) S.autoPromise = null;
+    });
+    return promise;
+  }
+
+  function clearAutoTimer() {
+    if (S.autoTimer) {
+      clearTimeout(S.autoTimer);
+      S.autoTimer = null;
+    }
+  }
+
+  function scheduleAutoConnect(delay) {
     if (S.view !== "picker") return;
-    S.pickerHealth = "checking";
-    S.lastHealthError = "";
-    updatePickerHealthUI();
-    const ok = await checkHealth(4500);
-    if (S.view !== "picker" || !S.root) return;
-    S.pickerHealth = ok ? "ok" : "err";
-    updatePickerHealthUI();
+    clearAutoTimer();
+    S.autoTimer = setTimeout(function () {
+      S.autoTimer = null;
+      if (S.view !== "picker" || !S.root) return;
+      autoConnectBackend().then(function (ok) {
+        if (!ok && S.view === "picker" && S.root) scheduleAutoConnect(5000);
+      }, function () {
+        if (S.view === "picker" && S.root) scheduleAutoConnect(5000);
+      });
+    }, typeof delay === "number" ? delay : 40);
   }
 
   function confirmPicker() {
-    const cfg = readPickerConfig(true);
-    if (!cfg) return;
-    if (!cfg.name) {
-      if (cfg.errEl) cfg.errEl.textContent = "Vui lòng nhập hoặc chọn tên Design trước khi xác nhận.";
-      const input = $("#ds-picker-name", S.root);
-      if (input) input.focus();
+    const nameInput = $("#ds-picker-name", S.root);
+    const errEl = $("#ds-picker-error", S.root);
+    const name = nameInput ? String(nameInput.value || "").trim() : "";
+    if (errEl) errEl.textContent = "";
+    if (!name) {
+      if (errEl) errEl.textContent = "Vui lòng nhập hoặc chọn tên Design trước khi xác nhận.";
+      if (nameInput) nameInput.focus();
       return;
     }
-    if (cfg.name.length > 80) {
-      if (cfg.errEl) cfg.errEl.textContent = "Tên Design tối đa 80 ký tự.";
+    if (name.length > 80) {
+      if (errEl) errEl.textContent = "Tên Design tối đa 80 ký tự.";
       return;
     }
-    const isNewDesign = S.history.indexOf(cfg.name) === -1;
-    rememberDesign(cfg.name);
-    enterWorkspace(cfg.name, isNewDesign);
+    const isNewDesign = S.history.indexOf(name) === -1;
+    rememberDesign(name);
+    enterWorkspace(name, isNewDesign);
   }
 
   function mountPicker(ws) {
@@ -545,6 +793,7 @@
             '<div class="ds-picker-hero-icon">🎨</div>' +
             '<div>' +
               "<h2>Design — Tạo chứng nhận hàng loạt</h2>" +
+              "<p>Tự động kết nối backend Design trên máy này.</p>" +
             "</div>" +
           "</div>" +
           '<div class="ds-picker-body">' +
@@ -571,6 +820,7 @@
     storageSet("ddtk_design_ppi", selectedType);
     const input = $("#ds-picker-name", root);
     if (input) setTimeout(function () { if (S.view === "picker" && input) input.focus(); }, 30);
+    scheduleAutoConnect(40);
   }
 
   /* ===================== Vòng đời workspace & polling ===================== */
@@ -682,7 +932,18 @@
     const epoch = S.workspaceEpoch;
     setConnChecking();
     handleOnline(false, { quiet: true });
-    checkHealth(6000).then(async function (ok) {
+    (async function () {
+      let ok = false;
+      if (S.autoPromise) {
+        ok = await S.autoPromise;
+        if (epoch !== S.workspaceEpoch || S.view !== "workspace") return;
+        if (!ok) ok = await checkHealth(6000);
+      } else {
+        ok = await checkHealth(6000);
+        if (!ok) {
+          ok = await autoConnectBackend();
+        }
+      }
       if (epoch !== S.workspaceEpoch || S.view !== "workspace") return;
       handleOnline(ok);
       if (ok) {
@@ -699,7 +960,7 @@
         }
       }
       startPolling(900);
-    });
+    })();
   }
 
   function reconnectWorkspace() {
@@ -716,12 +977,13 @@
         refreshState();
         kickPoll(800);
       } else {
-        toast("error", "Chưa kết nối được backend Design tại " + S.baseUrl + ". Hãy chạy scripts\\start_design_server.bat hoặc python backend/design_server.py.");
+        toast("error", "Chưa kết nối được backend Design tại " + S.baseUrl + ". Hãy kiểm tra máy đã chạy scripts\\start_design_server.bat.");
       }
     });
   }
 
   function teardownWorkspaceDom() {
+    clearAutoTimer();
     if (S.resizeObserver) {
       try { S.resizeObserver.disconnect(); } catch (e) { /* ignore */ }
       S.resizeObserver = null;
@@ -770,6 +1032,7 @@
     S.studentsRev = -1;
     S.previewLoading = false;
     S.imageLoading = false;
+    clearAutoTimer();
     S.root = null;
   }
 
@@ -835,9 +1098,9 @@
         handleOnline(false);
         if (was) toastOnce("backend-offline-" + S.baseUrl, "error", "Mất kết nối tới backend Design. Đang thử kết nối lại…");
       } else if (err && err.status === 401) {
-        S.lastHealthError = "Backend yêu cầu mã truy cập (DESIGN_SERVER_TOKEN) đúng hoặc chưa được nhập.";
+        S.lastHealthError = "Backend yêu cầu mã truy cập (DESIGN_SERVER_TOKEN).";
         if (S.online) handleOnline(false);
-        toastOnce("backend-auth-" + S.baseUrl, "error", "Backend Design từ chối truy cập (401). Hãy kiểm tra token trong “Đổi Design → Cấu hình kết nối backend (nâng cao)”.");
+        toastOnce("backend-auth-" + S.baseUrl, "error", "Backend Design từ chối truy cập (401). Hãy kiểm tra mã truy cập (DESIGN_SERVER_TOKEN).");
       }
     } finally {
       S.pollBusy = false;
@@ -994,7 +1257,7 @@
       "</div>" +
       '<div class="ds-offline-banner ds-hidden" id="ds-offline-banner">' +
         "<span>🔌</span>" +
-        "<span>Chưa kết nối được backend Design tại <code id=\"ds-offline-base\"></code>. Trên máy Windows có Adobe Illustrator, hãy chạy <code>scripts\\start_design_server.bat</code> (hoặc <code>python backend/design_server.py</code>) rồi bấm <strong>Kết nối lại</strong>.<span id=\"ds-offline-detail\"></span></span>" +
+        "<span>Chưa kết nối được backend Design tại <code id=\"ds-offline-base\"></code>. Trên máy Windows có Adobe Illustrator, hãy chạy <code>scripts\\start_design_server.bat</code> rồi bấm <strong>Kết nối lại</strong>.<span id=\"ds-offline-detail\"></span></span>" +
       "</div>" +
       '<div class="ds-body" id="ds-body">' +
         '<div class="ds-col ds-left" id="ds-left-col"></div>' +
@@ -1583,7 +1846,7 @@
       if (!S.online) {
         icon = "🔌";
         title = "Chưa kết nối backend Design";
-        sub = "Chạy scripts\\start_design_server.bat hoặc python backend/design_server.py trên máy Windows có Adobe Illustrator, rồi bấm “Kết nối lại”.";
+        sub = "Chạy scripts\\start_design_server.bat trên máy Windows có Adobe Illustrator, rồi bấm “Kết nối lại”.";
       } else if (!snap) {
         icon = "⏳";
         title = "Đang tải dữ liệu…";
@@ -3640,11 +3903,6 @@
           }
           break;
         }
-        case "picker-check-health": {
-          const cfg = readPickerConfig(true);
-          if (cfg) checkPickerHealth();
-          break;
-        }
         case "reconnect":
           reconnectWorkspace();
           break;
@@ -3840,7 +4098,7 @@
         return;
       }
       if (S.view === "picker") {
-        if (e.key === "Enter" && (t.id === "ds-picker-name" || t.id === "ds-picker-base" || t.id === "ds-picker-token")) {
+        if (e.key === "Enter" && t.id === "ds-picker-name") {
           e.preventDefault();
           confirmPicker();
         }
