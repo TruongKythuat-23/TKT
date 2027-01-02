@@ -1302,7 +1302,9 @@
     }
   }
 
-  async function openBatchOcrModal(initialFiles, onBatchDone) {
+  async function openBatchOcrModal(initialFiles, onBatchDone, options = {}) {
+    const opts = (options && typeof options === 'object' && !Array.isArray(options)) ? options : {};
+    const autoLinkAllFields = !!opts.autoLinkAllFields;
     const user = window.SupabaseService?.getCurrentUser?.();
     if (!user || user.role !== "admin") {
       alert("Chỉ tài khoản Quản trị viên mới có quyền Upload hàng loạt.");
@@ -1327,7 +1329,9 @@
     let cancelled = false;
     let worker = null;
     let workerPool = [];
-    let statusMessage = "Lần 1: Tải trước 1 ảnh mẫu để khoanh ô Họ và tên hoặc MSSV.";
+    let statusMessage = autoLinkAllFields
+      ? "Lần 1: Tải 1 ảnh mẫu, rồi lần lượt khoanh/liên kết đủ 3 ô: Họ và tên, MSSV, Lớp (đã bật sẵn chế độ liên kết 3 ô)."
+      : "Lần 1: Tải trước 1 ảnh mẫu để khoanh ô Họ và tên hoặc MSSV.";
     let processedCount = 0;
     let renderTimer = null;
     let tplMoveHandler = null;
@@ -2882,7 +2886,20 @@
               w: Math.min(1, w / cw),
               h: Math.min(1, h / ch)
             };
-            statusMessage = `Đã chọn ô ${activeTemplateField === "name" ? "Họ và tên" : activeTemplateField === "mssv" ? "MSSV" : "Lớp"}! Bạn có thể thêm ảnh khác hoặc nhấn 'Bắt đầu quét hàng loạt'.`;
+            const _fieldLabel = activeTemplateField === "name" ? "Họ và tên" : activeTemplateField === "mssv" ? "MSSV" : "Lớp";
+            if (autoLinkAllFields) {
+              const order = ["name", "mssv", "lop"];
+              const next = order.find((k) => !templateRegions[k]);
+              if (next) {
+                activeTemplateField = next;
+                const nextLabel = next === "name" ? "Họ và tên" : next === "mssv" ? "MSSV" : "Lớp";
+                statusMessage = `Đã liên kết ô ${_fieldLabel}. Tiếp tục khoanh ô ${nextLabel} (tự động chuyển để liên kết đủ 3 ô).`;
+              } else {
+                statusMessage = "Đã liên kết đủ 3 ô Họ và tên, MSSV, Lớp. Bạn có thể nhấn \"Xác nhận vùng mẫu & Sang Lần 2\".";
+              }
+            } else {
+              statusMessage = `Đã chọn ô ${_fieldLabel}! Bạn có thể thêm ảnh khác hoặc nhấn 'Bắt đầu quét hàng loạt'.`;
+            }
             renderModal();
           } else {
             drawSavedTemplateBoxes();

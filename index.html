@@ -1803,6 +1803,37 @@
         search.focus();
       }
 
+      async function downloadRarAndOpenUpload(folderName, downloadUrl) {
+        if (downloadUrl) {
+          const a = document.createElement('a');
+          a.href = downloadUrl;
+          a.download = '';
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+        try { switchTab('lookup'); } catch (_) {}
+        // Mở modal Upload hàng loạt và bật chế độ liên kết sẵn 3 ô Họ và tên, MSSV, Lớp
+        const waitFor = async (fn, timeoutMs = 4000) => {
+          const start = Date.now();
+          while (Date.now() - start < timeoutMs) {
+            try { const v = fn(); if (v) return v; } catch (_) {}
+            await new Promise((r) => setTimeout(r, 120));
+          }
+          return null;
+        };
+        await waitFor(() => window.OcrBatchUpload?.openBatchOcrModal);
+        if (window.OcrBatchUpload?.openBatchOcrModal) {
+          await window.OcrBatchUpload.openBatchOcrModal(null, async () => {
+            try { await window.SupabaseService?.refreshCerts?.(); } catch (_) {}
+            try { renderAdminLookup(document.getElementById('main-workspace')); } catch (_) {}
+          }, { autoLinkAllFields: true, sourceFolderName: folderName || '' });
+        } else {
+          alert('Không mở được Upload hàng loạt. Hãy vào menu Tra cứu rồi bấm UPLOAD HÀNG LOẠT.');
+        }
+      }
+
       function renderArchiveFileRows(items, category) {
         const rows = items.filter((it) => it.category === category);
         const isUpload = category === "upload_batch";
@@ -1819,6 +1850,9 @@
             const name = escapeHtml(it.name || it.fileName || "—");
             const created = escapeHtml(it.createdFull || "");
             const idAttr = escapeHtml(it.id || "");
+            const dlUrl = it.downloadUrl
+              ? encodeURI(/^https?:\/\//i.test(it.downloadUrl) ? it.downloadUrl : DESIGN_AGENT_BASE + it.downloadUrl)
+              : "";
             const selectCell = archiveLogDeleteMode ? `<td style="text-align:center;"><input type="checkbox" class="arc-log-select-cb" data-id="${idAttr}" ${selectedArchiveLogIds.has(String(it.id)) ? "checked" : ""} /></td>` : "";
             if (isUpload) {
               return `
@@ -1828,7 +1862,10 @@
                   <td><strong>${name}</strong></td>
                   <td>${created}</td>
                   <td>
-                    <button type="button" class="btn-excel btn-excel-secondary btn-view-upload-folder" data-name="${name}" style="padding:5px 10px; font-size:12px;">👁 Xem</button>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                      <button type="button" class="btn-excel btn-excel-secondary btn-view-upload-folder" data-name="${name}" style="padding:5px 10px; font-size:12px;">👁 Xem</button>
+                      ${dlUrl ? `<button type="button" class="btn-excel btn-excel-primary btn-download-rar-upload" data-name="${name}" data-url="${escapeHtml(dlUrl)}" style="padding:5px 10px; font-size:12px;">⬇ Tải RAR &amp; Upload</button>` : ""}
+                    </div>
                   </td>
                 </tr>
               `;
@@ -1996,7 +2033,7 @@
             }
           });
 
-          // Xem Design GCN / xem thư mục ảnh upload
+          // Xem Design GCN / xem thư mục ảnh upload / tải RAR & Upload
           body.addEventListener("click", (e) => {
             const viewDesign = e.target.closest?.(".btn-view-design-gcn");
             if (viewDesign) {
@@ -2008,6 +2045,12 @@
             if (viewFolder) {
               e.preventDefault();
               openUploadFolderViewer(viewFolder.dataset.name || "");
+              return;
+            }
+            const dlUpload = e.target.closest?.(".btn-download-rar-upload");
+            if (dlUpload) {
+              e.preventDefault();
+              void downloadRarAndOpenUpload(dlUpload.dataset.name || "", dlUpload.dataset.url || "");
             }
           });
 
