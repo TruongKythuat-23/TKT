@@ -2077,6 +2077,67 @@
       };
 
       // Deep-link từ AI_BATCH_CERTIFICATE (Trang 4): mở Tra cứu + Upload hàng loạt (modal) và tự nạp ảnh theo ánh xạ Excel
+      // Nhận ảnh từ Trang 4 (AI_BATCH_CERTIFICATE) qua postMessage (tránh bị chặn mixed-content khi DiemdanhTKT chạy trên GitHub Pages HTTPS)
+      window.addEventListener('message', async (ev) => {
+        const data = ev && ev.data;
+        if (!data || data.type !== 'ABC_UPLOAD_BATCH_IMAGES') return;
+        try {
+          window.__ABC_INLINE_IMAGES_RECEIVED__ = true;
+          const files = Array.isArray(data.files) ? data.files : [];
+          const folderName = String(data.folderName || data.rarName || data.sourceFolderName || '').trim();
+          window.__PENDING_UPLOAD_JOB_SOURCE__ = {
+            inlineFiles: files.map((f) => ({ name: f.name, dataUrl: f.dataUrl, type: f.type, log: f.log || null })),
+            folderName,
+            rarName: String(data.rarName || folderName || '').trim(),
+          };
+          // báo cho Trang 4 biết đã nhận
+          try { ev.source && ev.source.postMessage({ type: 'ABC_UPLOAD_BATCH_IMAGES_ACK', ok: true, count: files.length }, '*'); } catch (_) {}
+
+          const waitFor = async (fn, timeoutMs = 12000) => {
+            const start = Date.now();
+            while (Date.now() - start < timeoutMs) { try { const v = fn(); if (v) return v; } catch (_) {} await new Promise((r) => setTimeout(r, 150)); }
+            return null;
+          };
+          await waitFor(() => currentUser && currentUser.role === 'admin' && typeof switchTab === 'function');
+          if (!currentUser || currentUser.role !== 'admin') return;
+          try { switchTab('lookup'); } catch (_) {}
+          await waitFor(() => window.SupabaseService && window.SupabaseService.getState && (window.SupabaseService.getState().students || []).length > 0, 15000);
+          await waitFor(() => window.OcrBatchUpload?.openBatchOcrModal);
+          if (window.OcrBatchUpload?.openBatchOcrModal) {
+            let lastBatchRarAt = 0;
+            await window.OcrBatchUpload.openBatchOcrModal(null, async () => {
+              try { await window.SupabaseService?.refreshCerts?.(); } catch (_) {}
+              const ws = document.getElementById('main-workspace');
+              try { renderAdminLookup(ws); } catch (_) {}
+              const now = Date.now();
+              if (now - lastBatchRarAt < 60000) return;
+              const certState = window.SupabaseService.getState().certs || {};
+              const certCount = Object.values(certState).reduce((s, arr) => s + (arr?.length || 0), 0);
+              if (!certCount) return;
+              lastBatchRarAt = now;
+              try {
+                const folderNameFinal = (window.SupabaseService.getState().uploadFolderName || "") || folderName || "Upload_hang_loat_" + new Date().toLocaleDateString("vi-VN").replace(/\//g, "_");
+                const saved = await window.DiemdanhArchive?.createUploadBatchRar(folderNameFinal);
+                try { await syncArchiveLogFromAgent(); } catch (_) {}
+                if (saved) {
+                  lookupStatusBanner = { type: "success", html: `✅ Đã lưu thư mục <strong>${escapeHtml(saved.fileName || folderNameFinal)}</strong> vào <strong>Kho lưu trữ → File Upload hàng loạt</strong>.` };
+                  renderAdminLookup(ws);
+                } else {
+                  lastBatchRarAt = 0;
+                }
+              } catch (err) {
+                lastBatchRarAt = 0;
+                console.warn("Không tạo được mục Kho lưu trữ cho Upload hàng loạt:", err);
+              }
+            }, { syncDataMode: true, autoStartOnAdd: false });
+          }
+        } catch (err) {
+          console.warn('ABC_UPLOAD_BATCH_IMAGES failed:', err);
+        }
+      });
+      // Thông báo sẵn sàng cho Trang 4 (nếu được mở bằng window.open)
+      try { if (window.opener) window.opener.postMessage({ type: 'ABC_UPLOAD_BATCH_READY' }, '*'); } catch (_) {}
+
       async function consumeOpenUploadBatchParam() {
         let params;
         try { params = new URLSearchParams(window.location.search || ''); } catch (_) { return; }
@@ -2091,10 +2152,16 @@
         const mssv = String(params.get('mssv') || '').trim();
         const lop = String(params.get('lop') || '').trim();
 
+        const isHttpsMixed = (typeof location !== 'undefined' && location.protocol === 'https:' && /^http:\/\//i.test(agent));
         if (jobId && agent) {
           window.__PENDING_UPLOAD_JOB_SOURCE__ = { jobId, agent, rarName, folderName };
         } else if (recordId && agent) {
           window.__PENDING_UPLOAD_JOB_SOURCE__ = { recordId, agent, hoTen, mssv, lop, folderName };
+        }
+        // Nếu mở từ Trang 4 (window.opener) hoặc đang ở HTTPS mà agent là localhost HTTP,
+        // ưu tiên chờ postMessage ảnh inline để tránh mixed-content.
+        if (window.opener && (jobId || recordId)) {
+          window.__ABC_WAIT_INLINE_IMAGES__ = true;
         }
 
         try {
@@ -2118,6 +2185,11 @@
 
         // đợi dữ liệu sinh viên load (để đối chiếu MSSV/Họ tên/Lớp)
         await waitFor(() => window.SupabaseService && window.SupabaseService.getState && (window.SupabaseService.getState().students || []).length > 0, 15000);
+
+        // Nếu đang chờ ảnh inline từ Trang 4 (postMessage), đợi một chút để tránh fetch localhost bị mixed-content.
+        if (window.__ABC_WAIT_INLINE_IMAGES__) {
+          await waitFor(() => window.__ABC_INLINE_IMAGES_RECEIVED__ && window.__PENDING_UPLOAD_JOB_SOURCE__ && Array.isArray(window.__PENDING_UPLOAD_JOB_SOURCE__.inlineFiles) && window.__PENDING_UPLOAD_JOB_SOURCE__.inlineFiles.length > 0, 8000);
+        }
 
         await waitFor(() => window.OcrBatchUpload?.openBatchOcrModal);
         if (window.OcrBatchUpload?.openBatchOcrModal) {

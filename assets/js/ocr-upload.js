@@ -3201,11 +3201,89 @@
       }
       const hasJob = !!(src && src.jobId && src.agent);
       const hasRecord = !!(src && src.recordId && src.agent);
-      if (!hasJob && !hasRecord) return 0;
-      statusMessage = hasRecord ? "Đang tải ảnh xem trước từ Trang 4..." : "Đang tải ảnh từ thư mục PNG/output vừa xuất...";
+      const hasInline = !!(src && Array.isArray(src.inlineFiles) && src.inlineFiles.length);
+      if (!hasJob && !hasRecord && !hasInline) return 0;
+      statusMessage = hasInline ? "Đang nạp ảnh từ Trang 4..." : (hasRecord ? "Đang tải ảnh xem trước từ Trang 4..." : "Đang tải ảnh từ thư mục PNG/output vừa xuất...");
       renderModal();
       try {
-        const base = String(src.agent).replace(/\/+$/, '');
+        if (hasInline) {
+          const dataUrlToBlob = async (dataUrl) => {
+            try {
+              const res = await fetch(dataUrl);
+              return await res.blob();
+            } catch (_) {
+              // fallback thủ công cho data URL
+              const m = String(dataUrl || '').match(/^data:([^;,]+)?(?:;base64)?,(.*)$/i);
+              if (!m) throw new Error('Invalid data URL');
+              const mime = m[1] || 'image/png';
+              const isB64 = /;base64,/i.test(String(dataUrl));
+              if (isB64) {
+                const bin = atob(m[2] || '');
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                return new Blob([bytes], { type: mime });
+              }
+              return new Blob([decodeURIComponent(m[2] || '')], { type: mime });
+            }
+          };
+          const downloaded = [];
+          let failCount = 0;
+          for (const f of src.inlineFiles) {
+            try {
+              let blob = f.blob || null;
+              if (!blob && f.dataUrl) blob = await dataUrlToBlob(f.dataUrl);
+              if (!blob && f.buffer) blob = new Blob([f.buffer], { type: f.type || 'image/png' });
+              if (!blob) { failCount++; continue; }
+              const file = new File([blob], f.name || 'image.png', { type: blob.type || f.type || 'image/png' });
+              try { file.__abcJobLog = f.log || null; } catch (_) {}
+              downloaded.push(file);
+            } catch (e) {
+              failCount++;
+              console.warn('Không đọc được ảnh inline từ Trang 4:', f?.name, e);
+            }
+          }
+          if (downloaded.length) {
+            await addFilesAndSplit(downloaded);
+            let preMatched = 0;
+            for (const item of items) {
+              const log = item?.file?.__abcJobLog;
+              if (!log) continue;
+              const mssv = normalizeMSSV(log.mssv || '');
+              const name = String(log.student_name || '').trim();
+              const lop = String(log.lop || log.class_name || log.className || '').trim();
+              let stu = null;
+              if (mssv) stu = students.find((s) => normalizeMSSV(s.mssv) === mssv) || null;
+              if (!stu && name) {
+                const nName = normalizeName(name);
+                const nameMatches = students.filter((s) => normalizeName(s.name) === nName);
+                if (nameMatches.length === 1) stu = nameMatches[0];
+                else if (lop) stu = nameMatches.find((s) => normalizeClass(s.className || s.lop) === normalizeClass(lop)) || null;
+                if (!stu) stu = nameMatches[0] || null;
+              }
+              if (stu) {
+                item.match = { autoEligible: true, status: 'Khớp dữ liệu Excel (tài khoản con)', method: 'Ánh xạ Excel (Họ tên/MSSV/Lớp)', matchedStudent: stu, candidates: [stu], reason: `Đối chiếu theo ánh xạ Excel Trang 4: ${stu.name || name}${(stu.mssv || mssv) ? ' (' + (stu.mssv || mssv) + ')' : ''}` };
+                item.selectedMssv = stu.mssv; item.method = item.match.method; item.status = item.match.status;
+                item.agg = { bestName: { raw: stu.name || name || '' }, bestMssv: { raw: stu.mssv || mssv || '' }, bestClass: { raw: stu.className || stu.lop || lop || '' } };
+                item.searchFilter = stu.mssv || stu.name || item.searchFilter || '';
+                preMatched++;
+              } else if (mssv || name) {
+                item.status = 'Không tìm thấy sinh viên';
+                item.method = 'Ánh xạ Excel (Họ tên/MSSV/Lớp)';
+                item.match = { autoEligible: false, status: item.status, method: item.method, matchedStudent: null, candidates: [], reason: `Có dữ liệu từ Excel (${name || ''}${mssv ? ' - ' + mssv : ''}) nhưng chưa có sinh viên khớp trong danh sách tra cứu.` };
+                item.agg = { bestName: { raw: name || '' }, bestMssv: { raw: mssv || '' }, bestClass: { raw: lop || '' } };
+              }
+            }
+            statusMessage = preMatched > 0
+              ? `Đã nạp ${downloaded.length} ảnh và khớp sẵn ${preMatched}/${downloaded.length} ảnh theo ánh xạ Excel (Họ tên/MSSV/Lớp). Bạn kiểm tra rồi bấm Xác nhận/Lưu.`
+              : `Đã nạp ${downloaded.length} ảnh từ Trang 4. Bạn kiểm tra rồi bấm Xác nhận/Lưu.`;
+            renderModal();
+            return downloaded.length;
+          }
+          statusMessage = `Không nhận được ảnh từ Trang 4 (nhận ${src.inlineFiles.length} mục, lỗi ${failCount}). Bạn có thể chọn ảnh thủ công.`;
+          renderModal();
+          return 0;
+        }
+        const base = String(src.agent || (window.DESIGN_AGENT_BASE || 'http://127.0.0.1:8765')).replace(/\/+$/, '');
         if (typeof location !== 'undefined' && location.protocol === 'https:' && /^http:\/\//i.test(base)) {
           statusMessage = 'Trang đang mở trên HTTPS (GitHub Pages) nên không thể gọi Local Agent http://127.0.0.1:8765 (trình duyệt chặn mixed-content). Hãy mở DiemdanhTKT bản local http://127.0.0.1:5500/index.html rồi bấm Upload GCN lại để tự tải ảnh.';
           renderModal();
@@ -3373,21 +3451,23 @@
         }
         statusMessage = 'Không tìm thấy ảnh output để tải.';
         renderModal();
+        return 0;
       } catch (err) {
         console.warn('Không thể tải ảnh từ job source:', err);
+        const agentBase = String((src && src.agent) || (window.DESIGN_AGENT_BASE || 'http://127.0.0.1:8765'));
         const isMixed = (typeof location !== 'undefined' && location.protocol === 'https:' && /^http:\/\//i.test(agentBase));
         const errMsg = (err && err.message) ? err.message : 'lỗi kết nối Local Agent';
         statusMessage = isMixed
-          ? 'Không tự tải được ảnh vì trang đang mở trên HTTPS (GitHub Pages) nhưng Local Agent là http://127.0.0.1:8765 nên bị trình duyệt chặn (mixed-content). Hãy mở DiemdanhTKT bản local http://127.0.0.1:5500/index.html rồi bấm Upload GCN lại.'
+          ? 'Không tự tải được ảnh vì trang đang mở trên HTTPS (GitHub Pages) nhưng Local Agent là http://127.0.0.1:8765 nên bị trình duyệt chặn (mixed-content). Hãy mở DiemdanhTKT bản local http://127.0.0.1:5500/index.html rồi bấm Upload GCN lại để tự tải ảnh.'
           : `Không tự tải được ảnh từ output Local Agent (${errMsg}). Hãy kiểm tra Local Agent (127.0.0.1:8765) đang chạy, rồi thử lại hoặc chọn ảnh thủ công.`;
         renderModal();
-      }      }
-      return 0;
+        return 0;
+      }
     }
 
     if (initialFiles && initialFiles.length > 0) {
       await addFilesAndSplit(initialFiles);
-    } else if (syncDataMode && window.__PENDING_UPLOAD_JOB_SOURCE__ && window.__PENDING_UPLOAD_JOB_SOURCE__.jobId) {
+    } else if (syncDataMode && window.__PENDING_UPLOAD_JOB_SOURCE__ && (window.__PENDING_UPLOAD_JOB_SOURCE__.jobId || window.__PENDING_UPLOAD_JOB_SOURCE__.recordId || (Array.isArray(window.__PENDING_UPLOAD_JOB_SOURCE__.inlineFiles) && window.__PENDING_UPLOAD_JOB_SOURCE__.inlineFiles.length))) {
       await loadImagesFromPendingJobSource();
     }
     renderModal();
