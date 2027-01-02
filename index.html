@@ -14,6 +14,24 @@
   <link rel="stylesheet" href="assets/css/diem_danh.css" />
   <link rel="stylesheet" href="assets/css/design.css" />
   <style>
+    /* Nút "🗑️ Xóa" kiểu [Image 1] cho Kho lưu trữ */
+    .btn-kho-xoa {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 15px;
+      background: #ffffff;
+      color: #1f2937;
+      border: 1px solid #c9d1da;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn-kho-xoa:hover { background: #f3f4f6; border-color: #9ca3af; }
+    .btn-kho-xoa.active { background: #fee2e2; border-color: #f87171; color: #b91c1c; }
     /* === TAB KHO LƯU TRỮ === */
     .archive-section-tabs {
       display: flex;
@@ -123,9 +141,49 @@
     }
     .design-project-actions {
       display: flex;
-      justify-content: flex-end;
+      align-items: center;
+      justify-content: space-between;
       gap: 10px;
       margin-top: 14px;
+    }
+    .design-project-actions-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .design-project-download-link {
+      background: transparent;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #0f4c81;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .design-project-download-link:hover {
+      background: #eff6ff;
+      border-color: #93c5fd;
+    }
+    .design-project-download-confirm {
+      margin-top: 12px;
+      padding: 12px;
+      border: 1px solid #bfdbfe;
+      background: #eff6ff;
+      border-radius: 8px;
+      font-size: 13px;
+      color: #1e3a8a;
+    }
+    .design-project-download-confirm.hidden { display: none; }
+    .design-project-download-confirm-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 10px;
     }
   </style>
   <!-- Thư viện Supabase JS v2 -->
@@ -209,7 +267,7 @@
           Xây dựng và phát triển bởi <a href="https://www.facebook.com/DoanHoiVktHUTECH" target="_blank" rel="noopener noreferrer">Đoàn - Hội Trường Kỹ Thuật HUTECH</a>, Trường Đại Học Công Nghệ TPHCM
         </div>
       </div>
-      <div class="login-footer-version">v1.1</div>
+      <div class="login-footer-version">V1.5</div>
     </footer>
   </section>
 
@@ -278,9 +336,19 @@
         <label for="design-project-name">Nhập tên dự án của Design GCN</label>
         <input id="design-project-name" class="design-project-input" type="text" placeholder="Ví dụ: GCN Cấp Trương ương" autocomplete="off" maxlength="120" />
         <div id="design-project-error" class="design-project-error"></div>
+        <div id="design-project-download-confirm" class="design-project-download-confirm hidden">
+          <div>Xác nhận tải gói cài đặt <strong>AI_BATCH_CERTIFICATE.rar</strong> để chạy Design GCN trên máy này?</div>
+          <div class="design-project-download-confirm-actions">
+            <button id="design-project-download-no" class="btn-excel btn-excel-secondary" type="button">Hủy</button>
+            <button id="design-project-download-yes" class="btn-excel btn-excel-primary" type="button">Xác nhận tải</button>
+          </div>
+        </div>
         <div class="design-project-actions">
-          <button id="design-project-cancel" class="btn-excel btn-excel-secondary" type="button">Hủy</button>
-          <button id="design-project-confirm" class="btn-excel btn-excel-primary" type="button">Xác nhận</button>
+          <button id="design-project-download" class="design-project-download-link" type="button" title="Tải file cài đặt AI_BATCH_CERTIFICATE.rar cho laptop khác">📥 Link tải</button>
+          <div class="design-project-actions-right">
+            <button id="design-project-cancel" class="btn-excel btn-excel-secondary" type="button">Hủy</button>
+            <button id="design-project-confirm" class="btn-excel btn-excel-primary" type="button">Xác nhận</button>
+          </div>
         </div>
       </div>
     </div>
@@ -975,7 +1043,7 @@
 
         ws.innerHTML = `
           <div class="panel-header">
-            <h2 class="panel-title">🏠 Trang Chủ Quản Trị — Xin chào, ${escapeHtml(currentUser.name)}</h2>
+            <h2 class="panel-title">Xin chào, Phan Văn Thiệt</h2>
           </div>
 
           <div class="stats-row">
@@ -1447,38 +1515,52 @@
         return h;
       }
 
+      let archiveLogDeleteMode = false;
+      let selectedArchiveLogIds = new Set();
+      let uploadFolderSyncBusy = false;
+      let recentlyDeletedArchiveIds = new Set();
+      let archiveLogSyncPromise = null;
+
       /** Đồng bộ danh sách RAR / tên dự án từ Local Agent (AI_BATCH_CERTIFICATE). */
       async function syncArchiveLogFromAgent() {
-        try {
-          const s = await fetch(DESIGN_AGENT_BASE + "/api/session", { cache: "no-store" });
-          if (!s.ok) return archiveLogCache;
-          const session = await s.json();
-          const r = await fetch(DESIGN_AGENT_BASE + "/api/archive-log", {
-            headers: archiveAgentHeaders(session.token),
-            cache: "no-store",
-          });
-          if (!r.ok) return archiveLogCache;
-          const data = await r.json();
-          const remote = Array.isArray(data.items) ? data.items : [];
-          const local = getLocalArchiveLog();
-          const seen = new Set();
-          const merged = [];
-          // Ưu tiên bản ghi từ Local Agent (có file RAR thật), giữ bản local chưa đồng bộ.
-          for (const item of remote) {
-            seen.add(item.id);
-            merged.push(item);
-          }
-          for (const item of local) {
-            if (!seen.has(item.id) && !remote.some((x) => x.category === item.category && x.fileName && x.fileName === item.fileName)) {
+        if (archiveLogSyncPromise) return archiveLogSyncPromise;
+        archiveLogSyncPromise = (async () => {
+          try {
+            const s = await fetch(DESIGN_AGENT_BASE + "/api/session", { cache: "no-store" });
+            if (!s.ok) return getLocalArchiveLog();
+            const session = await s.json();
+            const r = await fetch(DESIGN_AGENT_BASE + "/api/archive-log", {
+              headers: archiveAgentHeaders(session.token),
+              cache: "no-store",
+            });
+            if (!r.ok) return getLocalArchiveLog();
+            const data = await r.json();
+            const remote = Array.isArray(data.items)
+              ? data.items.filter((it) => !recentlyDeletedArchiveIds.has(it.id))
+              : [];
+            const local = getLocalArchiveLog().filter((it) => !recentlyDeletedArchiveIds.has(it.id));
+            const seen = new Set();
+            const merged = [];
+            // Ưu tiên bản ghi từ Local Agent (có file RAR thật), giữ bản local chưa đồng bộ.
+            for (const item of remote) {
+              seen.add(item.id);
               merged.push(item);
             }
+            for (const item of local) {
+              if (!seen.has(item.id) && !remote.some((x) => x.category === item.category && x.fileName && x.fileName === item.fileName)) {
+                merged.push(item);
+              }
+            }
+            merged.sort((a, b) => String(b.createdFull || "").localeCompare(String(a.createdFull || "")));
+            saveLocalArchiveLog(merged);
+            return merged;
+          } catch (_) {
+            return getLocalArchiveLog();
+          } finally {
+            archiveLogSyncPromise = null;
           }
-          merged.sort((a, b) => String(b.createdFull || "").localeCompare(String(a.createdFull || "")));
-          saveLocalArchiveLog(merged);
-          return merged;
-        } catch (_) {
-          return getLocalArchiveLog();
-        }
+        })();
+        return archiveLogSyncPromise;
       }
 
       /** Ghi tên dự án Design GCN vào "File Design GCN" của Kho lưu trữ. */
@@ -1526,9 +1608,9 @@
               const safeMssv = String(mssv || "khong_mssv").replace(/[^A-Za-z0-9_-]/g, "_");
               files.push(new File([blob], `${safeMssv}_${c.id || files.length + 1}.${ext}`, { type: blob.type || "image/jpeg" }));
             } catch (_) {}
-            if (files.length >= 100) break;
+            if (files.length >= 1000) break;
           }
-          if (files.length >= 100) break;
+          if (files.length >= 1000) break;
         }
         if (!files.length) return null;
 
@@ -1549,35 +1631,220 @@
         return data;
       }
 
+      /** Đóng gói TỪNG THƯ MỤC ảnh đã upload (Năm 2026, 2026-2027, ...) thành file RAR trong "File Upload hàng loạt". */
+      async function syncUploadFoldersToArchive(force = false, onProgress) {
+        const groups = getCertFolderGroups(flattenCertificateList()).filter((g) => g.certs.length > 0);
+        if (!groups.length) return [];
+        const s = await fetch(DESIGN_AGENT_BASE + "/api/session", { cache: "no-store" });
+        if (!s.ok) throw new Error("Chưa kết nối được Local Agent (127.0.0.1:8765).");
+        const session = await s.json();
+        const existing = getLocalArchiveLog().filter((it) => it.category === "upload_batch");
+        const created = [];
+
+        for (const g of groups) {
+          const label = certFolderDisplay(g.label);
+          const expectedName = `${label} (${g.certs.length})`;
+          onProgress?.(`Đang đóng gói thư mục "${label}" (${g.certs.length} ảnh)...`);
+          if (!force && existing.some((it) => it.name === expectedName || (it.name === label && it.count === g.certs.length))) {
+            continue;
+          }
+
+          const files = [];
+          const seen = new Set();
+          for (const item of g.certs) {
+            const c = item.raw || item;
+            const key = String(c.id || item.id || c.storage_path || `${item.mssv}_${files.length}`);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const url = c.url || c.signedUrl || c.dataUrl || item.dataUrl;
+            if (!url) continue;
+            try {
+              const resp = await fetch(url);
+              if (!resp.ok) continue;
+              const blob = await resp.blob();
+              const ext = (c.name || c.file_name || "anh.jpg").split(".").pop() || "jpg";
+              const safeMssv = String(item.mssv || "khong_mssv").replace(/[^A-Za-z0-9_-]/g, "_");
+              files.push(new File([blob], `${safeMssv}_${key}.${ext}`, { type: blob.type || "image/jpeg" }));
+            } catch (_) {}
+          }
+          if (!files.length) continue;
+
+          const fd = new FormData();
+          fd.append("folderName", label);
+          files.forEach((f) => fd.append("files", f, f.name));
+          const r = await fetch(DESIGN_AGENT_BASE + "/api/archive-log/upload-batch", {
+            method: "POST",
+            headers: archiveAgentHeaders(session.token),
+            body: fd,
+          });
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            console.warn(`Không đóng gói được thư mục "${label}":`, data.detail || r.status);
+            continue;
+          }
+          data.name = expectedName;
+          data.count = files.length;
+          addLocalArchiveEntry(data);
+          created.push(data);
+        }
+        archiveLogCache = getLocalArchiveLog();
+        return created;
+      }
+
+      /** Xóa nhiều mục trong "File Upload hàng loạt" / "File Design GCN" (cả file .rar trên Local Agent). */
+      async function deleteArchiveLogEntries(ids) {
+        const idSet = new Set(Array.from(ids || []).map(String));
+        if (!idSet.size) return;
+        const items = getLocalArchiveLog();
+        const deletedFiles = new Set(
+          items.filter((it) => idSet.has(String(it.id)) && it.fileName).map((it) => it.fileName)
+        );
+        // Chặn đồng bộ đưa lại bản ghi vừa xóa trong vòng 30 giây.
+        idSet.forEach((id) => recentlyDeletedArchiveIds.add(id));
+        setTimeout(() => idSet.forEach((id) => recentlyDeletedArchiveIds.delete(id)), 30000);
+
+        saveLocalArchiveLog(
+          items.filter((it) => !idSet.has(String(it.id)) && !(it.fileName && deletedFiles.has(it.fileName)))
+        );
+        archiveLogCache = getLocalArchiveLog();
+        try {
+          const s = await fetch(DESIGN_AGENT_BASE + "/api/session", { cache: "no-store" });
+          if (s.ok) {
+            const session = await s.json();
+            await Promise.all(
+              Array.from(idSet).map((id) =>
+                fetch(DESIGN_AGENT_BASE + "/api/archive-log/" + encodeURIComponent(id), {
+                  method: "DELETE",
+                  headers: archiveAgentHeaders(session.token),
+                }).catch(() => {})
+              )
+            );
+          }
+        } catch (_) {}
+        archiveLogDeleteMode = false;
+        selectedArchiveLogIds.clear();
+        renderAdminArchive(document.getElementById("main-workspace"));
+      }
+
+      function openDesignGcnProject(name) {
+        const clean = String(name || "").trim();
+        if (!clean) return;
+        const home = (() => { try { return window.location.href.split('#')[0]; } catch (_) { return 'file:///D:/HUy/CODE/DiemdanhTKT/index.html'; } })();
+        const url = DESIGN_AGENT_BASE + '/?name=' + encodeURIComponent(clean) + '&home=' + encodeURIComponent(home);
+        window.location.href = url;
+      }
+
+      function openUploadFolderViewer(folderName) {
+        const groups = getCertFolderGroups(flattenCertificateList());
+        const name = String(folderName || '').trim();
+        const group = groups.find((g) => {
+          const label = certFolderDisplay(g.label);
+          return name === label || name === `${label} (${g.certs.length})` || name === g.label;
+        });
+        const certs = group ? group.certs : [];
+        const title = escapeHtml(name || 'Thư mục ảnh');
+        const overlay = document.createElement('div');
+        overlay.className = 'design-gcn-modal-overlay show';
+        overlay.id = 'upload-folder-viewer-overlay';
+        overlay.innerHTML = `
+          <div class="design-gcn-modal" style="max-width:980px; width:min(980px,96vw);">
+            <div class="design-gcn-modal-header">
+              <span class="design-gcn-modal-badge">📦 THƯ MỤC UPLOAD</span>
+              <h3 style="margin:8px 0 0; font-size:20px; color:#0b2a5b;">${title}</h3>
+              <p style="margin:6px 0 0; color:#4b5f7d; font-size:13px;">${certs.length} hình ảnh. Nhập MSSV / tên file để tra cứu.</p>
+            </div>
+            <div style="padding:0 18px 10px;">
+              <input id="upload-folder-viewer-search" type="text" placeholder="Nhập MSSV hoặc tên file..." style="width:100%; padding:10px 12px; border:1px solid #cfdced; border-radius:10px; font-size:14px; outline:none;" />
+            </div>
+            <div id="upload-folder-viewer-list" style="padding:0 18px 18px; max-height:62vh; overflow:auto;"></div>
+            <div class="design-gcn-modal-actions" style="padding:0 18px 18px;">
+              <button type="button" class="btn-excel btn-excel-secondary" id="upload-folder-viewer-close">Đóng</button>
+            </div>
+          </div>`;
+        const renderList = (q) => {
+          const query = String(q || '').trim().toLowerCase();
+          const filtered = certs.filter((item) => {
+            const c = item.raw || item;
+            const hay = `${item.mssv || ''} ${c.name || c.file_name || ''} ${c.storage_path || ''}`.toLowerCase();
+            return !query || hay.includes(query);
+          });
+          const listEl = overlay.querySelector('#upload-folder-viewer-list');
+          if (!filtered.length) {
+            listEl.innerHTML = `<div style="padding:20px; text-align:center; color:#6b7f99;">Không tìm thấy hình ảnh phù hợp.</div>`;
+            return;
+          }
+          listEl.innerHTML = `
+            <table class="excel-table" style="width:100%;">
+              <thead><tr class="col-headers"><th style="width:52px;">#</th><th style="width:160px;">MSSV</th><th>Tên file / Ảnh</th><th style="width:120px;">Mở ảnh</th></tr></thead>
+              <tbody>
+                ${filtered.map((item, idx) => {
+                  const c = item.raw || item;
+                  const mssv = escapeHtml(item.mssv || '—');
+                  const fileName = escapeHtml(c.name || c.file_name || c.storage_path || 'ảnh');
+                  const url = c.url || c.signedUrl || c.dataUrl || item.dataUrl || '';
+                  const safeUrl = escapeHtml(url);
+                  const thumb = url ? `<img src="${safeUrl}" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid #dbe7f5;background:#f6f9fc;" onerror="this.style.display='none'">` : '';
+                  return `<tr>
+                    <td class="row-num-cell">${idx + 1}</td>
+                    <td><strong>${mssv}</strong></td>
+                    <td><div style="display:flex;align-items:center;gap:10px;">${thumb}<span style="word-break:break-word;">${fileName}</span></div></td>
+                    <td>${url ? `<a class="btn-excel btn-excel-secondary" href="${safeUrl}" target="_blank" rel="noopener" style="padding:5px 10px; font-size:12px; text-decoration:none; display:inline-block;">Mở</a>` : '<span style="color:#8a98aa;font-size:12px;">Không có URL</span>'}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>`;
+        };
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+        document.body.appendChild(overlay);
+        overlay.querySelector('#upload-folder-viewer-close').addEventListener('click', () => overlay.remove());
+        const search = overlay.querySelector('#upload-folder-viewer-search');
+        search.addEventListener('input', () => renderList(search.value));
+        renderList('');
+        search.focus();
+      }
+
       function renderArchiveFileRows(items, category) {
         const rows = items.filter((it) => it.category === category);
+        const isUpload = category === "upload_batch";
+        const colSpan = archiveLogDeleteMode ? (isUpload ? 5 : 6) : (isUpload ? 4 : 5);
         if (!rows.length) {
           const emptyMsg =
             category === "upload_batch"
-              ? 'Chưa có file RAR nào. Khi nhấn <strong>UPLOAD HÀNG LOẠT</strong> ở menu Tra cứu xong, ảnh sẽ được đóng gói thành file <strong>.rar</strong> lưu tại đây.'
+              ? 'Chưa có thư mục nào. Hệ thống sẽ tự lưu các thư mục ảnh đã upload (Năm 2026, 2026-2027, ...) vào đây khi Local Agent đang chạy.'
               : 'Chưa có mục nào. Khi bạn nhập tên dự án ở <strong>Design GCN</strong> hoặc xuất file <strong>RAR</strong> xong, dữ liệu sẽ lưu tại đây.';
-          return `<tr><td colspan="5" style="text-align:center; padding:24px; color:var(--text-muted);">${emptyMsg}</td></tr>`;
+          return `<tr><td colspan="${colSpan}" style="text-align:center; padding:24px; color:var(--text-muted);">${emptyMsg}</td></tr>`;
         }
         return rows
           .map((it, idx) => {
-            const isRar = /\.rar$/i.test(it.fileName || "");
-            const dlUrl = it.downloadUrl
-              ? encodeURI(/^https?:\/\//i.test(it.downloadUrl) ? it.downloadUrl : DESIGN_AGENT_BASE + it.downloadUrl)
-              : "";
+            const name = escapeHtml(it.name || it.fileName || "—");
+            const created = escapeHtml(it.createdFull || "");
+            const idAttr = escapeHtml(it.id || "");
+            const selectCell = archiveLogDeleteMode ? `<td style="text-align:center;"><input type="checkbox" class="arc-log-select-cb" data-id="${idAttr}" ${selectedArchiveLogIds.has(String(it.id)) ? "checked" : ""} /></td>` : "";
+            if (isUpload) {
+              return `
+                <tr>
+                  ${selectCell}
+                  <td class="row-num-cell">${idx + 1}</td>
+                  <td><strong>${name}</strong></td>
+                  <td>${created}</td>
+                  <td>
+                    <button type="button" class="btn-excel btn-excel-secondary btn-view-upload-folder" data-name="${name}" style="padding:5px 10px; font-size:12px;">👁 Xem</button>
+                  </td>
+                </tr>
+              `;
+            }
+            const displayName = name;
             return `
               <tr>
+                ${selectCell}
                 <td class="row-num-cell">${idx + 1}</td>
-                <td><strong>${escapeHtml(it.name || it.fileName || "—")}</strong>${
+                <td><strong>${displayName}</strong>${
                   it.kind === "project" ? ' <span class="status-pill status-ok">Tên dự án</span>' : ""
                 }</td>
                 <td>${escapeHtml(it.fileName || "—")}</td>
-                <td>${escapeHtml(it.createdFull || "")}</td>
+                <td>${created}</td>
                 <td>
-                  ${
-                    isRar && dlUrl
-                      ? `<a class="btn-excel btn-excel-primary" href="${escapeHtml(dlUrl)}" download style="padding:5px 10px; font-size:12px; text-decoration:none; display:inline-block;">⬇ Tải file RAR</a>`
-                      : `<span style="color:var(--text-muted); font-size:12px;">Đã lưu tên</span>`
-                  }
+                  <button type="button" class="btn-excel btn-excel-secondary btn-view-design-gcn" data-name="${name}" style="padding:5px 10px; font-size:12px;">👁 Xem</button>
                 </td>
               </tr>
             `;
@@ -1620,23 +1887,134 @@
         } else {
           const items = archiveLogCache.length ? archiveLogCache : getLocalArchiveLog();
           const title =
-            archiveSection === "upload_batch" ? "📦 File Upload hàng loạt (RAR)" : "🎨 File Design GCN (Dự án & RAR)";
+            archiveSection === "upload_batch" ? "📦 File Upload hàng loạt" : "🎨 File Design GCN";
+          const isUpload = archiveSection === "upload_batch";
+          const colLetters = isUpload
+            ? `${archiveLogDeleteMode ? "<th>Chọn</th>" : ""}<th></th><th>A</th><th>B</th><th>C</th>`
+            : `${archiveLogDeleteMode ? "<th>Chọn</th>" : ""}<th></th><th>A</th><th>B</th><th>C</th><th>D</th>`;
+          const colHeaders = isUpload
+            ? `${archiveLogDeleteMode ? '<th style="width:44px; text-align:center;">☐</th>' : ""}<th>#</th><th>Tên thư mục</th><th>Ngày tạo</th><th>Xem</th>`
+            : `${archiveLogDeleteMode ? '<th style="width:44px; text-align:center;">☐</th>' : ""}<th>#</th><th>Tên dự án</th><th>Tên file</th><th>Ngày tạo</th><th>Xem</th>`;
           body.innerHTML = `
-            <div class="excel-card" style="margin-top:12px;">
-              <h3 style="font-size:15px; color:var(--excel-green-dark); margin-bottom:8px;">${title}</h3>
-              <div class="excel-table-wrap">
-                <table class="excel-table">
-                  <thead>
-                    <tr class="col-letters"><th></th><th>A</th><th>B</th><th>C</th><th>D</th></tr>
-                    <tr class="col-headers"><th>#</th><th>Tên dự án / Thư mục</th><th>Tên file</th><th>Ngày tạo</th><th>Tải về</th></tr>
-                  </thead>
-                  <tbody>${renderArchiveFileRows(items, archiveSection)}</tbody>
-                </table>
+            <div class="panel-header">
+              <div class="toolbar-row">
+                <button id="btn-toggle-arc-log-delete" class="btn-kho-xoa ${archiveLogDeleteMode ? "active" : ""}" type="button" title="Chọn mục để xóa">
+                  🗑️ Xóa
+                </button>
+                <h2 class="panel-title">${title}</h2>
               </div>
+              <div id="sync-upload-folders-status" style="font-size:12.5px; color:var(--text-muted); margin-top:6px;"></div>
+              ${
+                archiveLogDeleteMode
+                  ? `
+                <div class="toolbar-row">
+                  <button id="btn-confirm-arc-log-delete" class="btn-excel btn-excel-danger" type="button" ${selectedArchiveLogIds.size === 0 ? "disabled" : ""}>
+                    ✓ Xác nhận xóa (${selectedArchiveLogIds.size})
+                  </button>
+                  <button id="btn-cancel-arc-log-delete" class="btn-excel btn-excel-secondary" type="button">
+                    Hủy
+                  </button>
+                </div>
+              `
+                  : ""
+              }
+            </div>
+
+            <div class="excel-table-wrap">
+              <table class="excel-table">
+                <thead>
+                  <tr class="col-letters">${colLetters}</tr>
+                  <tr class="col-headers">${colHeaders}</tr>
+                </thead>
+                <tbody>${renderArchiveFileRows(items, archiveSection)}</tbody>
+              </table>
             </div>
           `;
+
+          body.querySelector("#btn-toggle-arc-log-delete")?.addEventListener("click", () => {
+            archiveLogDeleteMode = !archiveLogDeleteMode;
+            if (!archiveLogDeleteMode) selectedArchiveLogIds.clear();
+            renderAdminArchive(ws);
+          });
+          body.querySelector("#btn-cancel-arc-log-delete")?.addEventListener("click", () => {
+            archiveLogDeleteMode = false;
+            selectedArchiveLogIds.clear();
+            renderAdminArchive(ws);
+          });
+          body.querySelector("#btn-confirm-arc-log-delete")?.addEventListener("click", () => {
+            void deleteArchiveLogEntries(selectedArchiveLogIds);
+          });
+
+          const syncStatusEl = body.querySelector("#sync-upload-folders-status");
+          const syncBtn = body.querySelector("#btn-sync-upload-folders");
+          const runFolderSync = async (force) => {
+            if (uploadFolderSyncBusy) return;
+            uploadFolderSyncBusy = true;
+            if (syncBtn) { syncBtn.disabled = true; syncBtn.textContent = "⏳ Đang đóng gói thư mục ảnh..."; }
+            if (syncStatusEl) syncStatusEl.textContent = "Đang tải ảnh và tạo file RAR cho từng thư mục đã upload...";
+            try {
+              const groups = getCertFolderGroups(flattenCertificateList()).filter((g) => g.certs.length > 0);
+              if (!groups.length) {
+                if (syncStatusEl) syncStatusEl.textContent = "Chưa có dữ liệu thư mục ảnh đã upload (hãy mở mục Tra cứu / Upload hàng loạt để tải dữ liệu trước, rồi quay lại tab này).";
+              } else {
+                const created = await syncUploadFoldersToArchive(force, (msg) => {
+                  if (syncStatusEl) syncStatusEl.textContent = msg;
+                });
+                if (syncStatusEl) {
+                  syncStatusEl.textContent = created.length
+                    ? `✓ Đã lưu ${created.length} thư mục vào Kho lưu trữ: ${created.map((c) => c.name).join(", ")}.`
+                    : `Đã có ${groups.length} thư mục ảnh (${groups.reduce((s, g) => s + g.certs.length, 0)} ảnh) trong Kho lưu trữ.`;
+                }
+              }
+              const tbody = body.querySelector("tbody");
+              if (tbody && !(archiveLogDeleteMode && selectedArchiveLogIds.size)) {
+                tbody.innerHTML = renderArchiveFileRows(archiveLogCache, archiveSection);
+              }
+            } catch (err) {
+              if (syncStatusEl) syncStatusEl.textContent = "⚠ " + (err.message || "Không đồng bộ được thư mục ảnh.");
+            } finally {
+              uploadFolderSyncBusy = false;
+              if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = "📥 Lưu thư mục ảnh vào kho"; }
+            }
+          };
+          syncBtn?.addEventListener("click", () => void runFolderSync(true));
+          if (archiveSection === "upload_batch" && !archiveLogDeleteMode) {
+            void runFolderSync(false);
+          }
+
+          // Event delegation: bắt sự kiện checkbox dù tbody bị render lại.
+          body.addEventListener("change", (e) => {
+            const cb = e.target.closest?.(".arc-log-select-cb");
+            if (!cb) return;
+            const id = cb.dataset.id;
+            if (cb.checked) selectedArchiveLogIds.add(id);
+            else selectedArchiveLogIds.delete(id);
+            const confirmBtn = body.querySelector("#btn-confirm-arc-log-delete");
+            if (confirmBtn) {
+              confirmBtn.textContent = `✔ Xác nhận xóa (${selectedArchiveLogIds.size})`;
+              confirmBtn.disabled = selectedArchiveLogIds.size === 0;
+            }
+          });
+
+          // Xem Design GCN / xem thư mục ảnh upload
+          body.addEventListener("click", (e) => {
+            const viewDesign = e.target.closest?.(".btn-view-design-gcn");
+            if (viewDesign) {
+              e.preventDefault();
+              openDesignGcnProject(viewDesign.dataset.name || "");
+              return;
+            }
+            const viewFolder = e.target.closest?.(".btn-view-upload-folder");
+            if (viewFolder) {
+              e.preventDefault();
+              openUploadFolderViewer(viewFolder.dataset.name || "");
+            }
+          });
+
           syncArchiveLogFromAgent().then((merged) => {
             if (currentUser?.role !== "admin" || activeTab !== "archive" || archiveSection === "attendance") return;
+            // Không ghi đè bảng khi người dùng đang chọn xóa (tránh mất checkbox đã tick).
+            if (archiveLogDeleteMode && selectedArchiveLogIds.size) return;
             archiveLogCache = merged;
             const tbody = body.querySelector("tbody");
             if (tbody) tbody.innerHTML = renderArchiveFileRows(merged, archiveSection);
@@ -1647,6 +2025,7 @@
       window.DiemdanhArchive = {
         logDesignGcnProjectName,
         createUploadBatchRar,
+        syncUploadFoldersToArchive,
         syncArchiveLogFromAgent,
         getLocalArchiveLog,
       };
@@ -1699,8 +2078,8 @@
         ws.innerHTML = `
           <div class="panel-header">
             <div class="toolbar-row">
-              <button id="btn-toggle-arc-delete" class="btn-excel ${archiveDeleteMode ? "btn-excel-danger" : "btn-excel-secondary"}" type="button" title="Chọn file bản sao để xóa">
-                🗑️ ${archiveDeleteMode ? "Đang chọn xóa" : "Xóa"}
+              <button id="btn-toggle-arc-delete" class="btn-kho-xoa ${archiveDeleteMode ? "active" : ""}" type="button" title="Chọn file bản sao để xóa">
+                🗑️ Xóa
               </button>
               <h2 class="panel-title">💾 Lưu Trữ Bản Sao Điểm Danh</h2>
             </div>
@@ -1734,7 +2113,7 @@
                 <tr class="col-headers">
                   ${archiveDeleteMode ? `<th style="width:44px; text-align:center;">☑</th>` : ""}
                   <th>#</th>
-                  <th>Tên bản sao</th>
+                  <th>Điểm danh</th>
                   <th>Ngày tháng năm &amp; Giờ phút</th>
                   <th>Số lượng đã điểm danh</th>
                   <th>Tải về</th>
@@ -1874,6 +2253,7 @@
             );
           });
         });
+
       }
 
       // === 4. TRA CỨU & UPLOAD GIẤY CHỨNG NHẬN (ADMIN) ===
@@ -5111,11 +5491,25 @@
         const nameInput = document.getElementById("design-project-name");
         const errorEl = document.getElementById("design-project-error");
         const confirmBtn = document.getElementById("design-project-confirm");
+        const downloadBtn = document.getElementById("design-project-download");
+        const downloadConfirmBox = document.getElementById("design-project-download-confirm");
+        const downloadYesBtn = document.getElementById("design-project-download-yes");
+        const downloadNoBtn = document.getElementById("design-project-download-no");
+
+        function getDownloadUrl() {
+          const cfg = window.DIEMDANH_SUPABASE_CONFIG || {};
+          return String(window.DESIGN_GCN_DOWNLOAD_URL || cfg.DESIGN_GCN_DOWNLOAD_URL || "").trim();
+        }
+
+        function hideDownloadConfirm() {
+          if (downloadConfirmBox) downloadConfirmBox.classList.add("hidden");
+        }
 
         function openProjectModal() {
           if (!currentUser || currentUser.role !== "admin") return;
           if (!modal) return;
           errorEl.textContent = "";
+          hideDownloadConfirm();
           nameInput.value = "";
           modal.classList.remove("hidden");
           setTimeout(() => nameInput.focus(), 30);
@@ -5127,6 +5521,7 @@
             lastLoggedName = typed;
             window.DiemdanhArchive?.logDesignGcnProjectName(typed);
           }
+          hideDownloadConfirm();
           if (modal) modal.classList.add("hidden");
         }
 
@@ -5196,6 +5591,30 @@
           closeProjectModal();
           window.location.href = buildPage4Url(projectId, name);
         }
+
+        downloadBtn?.addEventListener("click", () => {
+          errorEl.textContent = "";
+          if (downloadConfirmBox) downloadConfirmBox.classList.toggle("hidden");
+        });
+        downloadNoBtn?.addEventListener("click", hideDownloadConfirm);
+        downloadYesBtn?.addEventListener("click", () => {
+          const url = getDownloadUrl();
+          if (!url) {
+            hideDownloadConfirm();
+            errorEl.textContent =
+              "Chưa cấu hình link tải AI_BATCH_CERTIFICATE.rar. Hãy upload file lên GitHub Releases hoặc Google Drive rồi dán link vào DESIGN_GCN_DOWNLOAD_URL trong assets/js/supabase-config.js.";
+            return;
+          }
+          hideDownloadConfirm();
+          const a = document.createElement("a");
+          a.href = url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.download = "AI_BATCH_CERTIFICATE.rar";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        });
 
         document.getElementById("design-project-cancel")?.addEventListener("click", closeProjectModal);
         document.getElementById("design-project-cancel-x")?.addEventListener("click", closeProjectModal);

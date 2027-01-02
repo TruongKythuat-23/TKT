@@ -28,7 +28,11 @@
     // Tên Storage Bucket lưu giấy chứng nhận (Private)
     CERT_BUCKET: "certificates",
     MAX_CERT_SIZE_BYTES: 5 * 1024 * 1024, // 5MB
-    ALLOWED_CERT_MIME_TYPES: ["image/jpeg", "image/png", "image/webp", "image/gif"]
+    ALLOWED_CERT_MIME_TYPES: ["image/jpeg", "image/png", "image/webp", "image/gif"],
+
+    // Link tải gói cài đặt AI_BATCH_CERTIFICATE.rar (~489 MB) cho nút "Link tải" trong modal Design GCN.
+    // Dán link tải trực tiếp từ GitHub Releases hoặc Google Drive/OneDrive vào đây.
+    DESIGN_GCN_DOWNLOAD_URL: "https://github.com/TruongKythuat-23/TKT/releases/download/v1.0-gcn/AI_BATCH_CERTIFICATE.rar"
   };
 
   // Chỉ dùng override từ localStorage khi file cấu hình mặc định chưa được điền
