@@ -3190,17 +3190,69 @@
 
     modal.classList.remove("hidden");
     async function loadImagesFromPendingJobSource() {
-      const src = window.__PENDING_UPLOAD_JOB_SOURCE__;
-      if (!src || !src.jobId || !src.agent) return 0;
-      statusMessage = "Đang tải ảnh từ file RAR/output vừa xuất...";
+      let src = window.__PENDING_UPLOAD_JOB_SOURCE__;
+      if (!src || !src.jobId || !src.agent) {
+        try {
+          const p = new URLSearchParams(window.location.search || '');
+          const jobId = String(p.get('jobId') || '').trim();
+          const agent = String(p.get('agent') || (window.DESIGN_AGENT_BASE || '') || 'http://127.0.0.1:8765').trim();
+          if (jobId && agent) src = { jobId, agent };
+        } catch (_) {}
+      }
+      const hasJob = !!(src && src.jobId && src.agent);
+      const hasRecord = !!(src && src.recordId && src.agent);
+      if (!hasJob && !hasRecord) return 0;
+      statusMessage = hasRecord ? "Đang tải ảnh xem trước từ Trang 4..." : "Đang tải ảnh từ thư mục PNG/output vừa xuất...";
       renderModal();
       try {
         const base = String(src.agent).replace(/\/+$/, '');
 
+        // Lấy token Local Agent (API cần auth)
+        let authHeaders = {};
+        try {
+          const s = await fetch(base + '/api/session', { cache: 'no-store' });
+          if (s.ok) {
+            const session = await s.json();
+            if (session?.token) authHeaders = { 'X-Agent-Token': session.token };
+          }
+        } catch (_) {}
+
+        // Trường hợp 1 dòng (ảnh xem trước + Họ tên/MSSV/Lớp từ ánh xạ Excel)
+        if (hasRecord) {
+          const previewUrl = base + '/api/excel/records/' + encodeURIComponent(src.recordId) + '/preview';
+          const imgRes = await fetch(previewUrl, { cache: 'no-store', headers: authHeaders });
+          if (!imgRes.ok) throw new Error('Không tải được ảnh xem trước.');
+          const blob = await imgRes.blob();
+          const safeName = (String(src.mssv || src.hoTen || 'record').replace(/[^a-zA-Z0-9_-]+/g, '_') || 'record') + '.png';
+          const file = new File([blob], safeName, { type: blob.type || 'image/png' });
+          file.__abcJobLog = { filename: safeName, student_name: src.hoTen || '', mssv: src.mssv || '', lop: src.lop || '' };
+          await addFilesAndSplit([file]);
+          // pre-match
+          for (const item of items) {
+            const log = item?.file?.__abcJobLog;
+            if (!log) continue;
+            const mssv = normalizeMSSV(log.mssv || '');
+            const name = String(log.student_name || '').trim();
+            let stu = null;
+            if (mssv) stu = students.find((s) => normalizeMSSV(s.mssv) === mssv) || null;
+            if (!stu && name) { const nName = normalizeName(name); stu = students.find((s) => normalizeName(s.name) === nName) || null; }
+            if (stu) {
+              item.match = { autoEligible: true, status: 'Khớp theo ánh xạ Excel (Trang 4)', method: 'Excel mapping (Họ tên/MSSV/Lớp)', matchedStudent: stu, candidates: [stu], reason: 'Đối chiếu từ dòng Excel đã ánh xạ (Trang 4).' };
+              item.selectedMssv = stu.mssv; item.method = item.match.method; item.status = item.match.status;
+            }
+          }
+          templateConfirmed = true;
+          autoLinkEnabled = true;
+          await resolveBatchFolderName(src.folderName || '', { preferJobSource: true });
+          statusMessage = `Đã tải ảnh xem trước và liên kết Họ tên/MSSV/Lớp từ ánh xạ Excel. Bạn kiểm tra rồi bấm Xác nhận/Lưu.`;
+          renderModal();
+          return 1;
+        }
+
         // Lấy log ánh xạ từ job (Họ tên/MSSV/Lớp theo cột Excel đã map ở trang 4) để đối chiếu chính xác.
         let logsByFilename = new Map();
         try {
-          const jobRes = await fetch(base + '/api/jobs/' + encodeURIComponent(src.jobId), { cache: 'no-store' });
+          const jobRes = await fetch(base + '/api/jobs/' + encodeURIComponent(src.jobId), { cache: 'no-store', headers: authHeaders });
           if (jobRes.ok) {
             const job = await jobRes.json();
             const logs = Array.isArray(job?.result?.logs) ? job.result.logs : [];
@@ -3212,28 +3264,49 @@
           }
         } catch (_) {}
 
-        const listRes = await fetch(base + '/api/jobs/' + encodeURIComponent(src.jobId) + '/outputs', { cache: 'no-store' });
-        if (!listRes.ok) throw new Error('Không lấy được danh sách ảnh output.');
+        const listRes = await fetch(base + '/api/jobs/' + encodeURIComponent(src.jobId) + '/outputs', { cache: 'no-store', headers: authHeaders });
+        if (!listRes.ok) {
+          let detail = '';
+          try { const e = await listRes.json(); detail = e?.detail || e?.message || ''; } catch (_) { try { detail = await listRes.text(); } catch (_) {} }
+          throw new Error(`Không lấy được danh sách ảnh output (${listRes.status})${detail ? ': ' + detail : ''}`);
+        }
         const data = await listRes.json();
         const files = Array.isArray(data.files) ? data.files : [];
-        const downloaded = [];
-        let i = 0;
-        for (const f of files) {
-          i++;
-          statusMessage = `Đang tải ảnh ${i}/${files.length} từ RAR/output...`;
+        const downloaded = new Array(files.length).fill(null);
+        let doneCount = 0;
+        let lastRender = 0;
+        const renderProgress = (force) => {
+          const now = Date.now();
+          if (!force && now - lastRender < 250) return;
+          lastRender = now;
+          statusMessage = `Đang tải ảnh ${doneCount}/${files.length} từ thư mục PNG/output...`;
           renderModal();
-          const fileUrl = f.url ? (/^https?:\/\//i.test(f.url) ? f.url : (base + f.url)) : '';
-          if (!fileUrl) continue;
+        };
+        renderProgress(true);
+        const worker = async (idx) => {
+          const f = files[idx];
+          const fileUrl = f?.url ? (/^https?:\/\//i.test(f.url) ? f.url : (base + f.url)) : '';
+          if (!fileUrl) { doneCount++; return; }
           try {
-            const imgRes = await fetch(fileUrl, { cache: 'no-store' });
-            if (!imgRes.ok) continue;
+            const imgRes = await fetch(fileUrl, { cache: 'no-store', headers: authHeaders });
+            if (!imgRes.ok) { doneCount++; return; }
             const blob = await imgRes.blob();
             const file = new File([blob], f.name || 'image.png', { type: blob.type || 'image/png' });
-            // gắn metadata ánh xạ để pre-match
             try { file.__abcJobLog = logsByFilename.get(String(f.name || '').trim().toLowerCase()) || null; } catch (_) {}
-            downloaded.push(file);
+            downloaded[idx] = file;
           } catch (_) {}
-        }
+          doneCount++;
+          renderProgress(false);
+        };
+        const concurrency = Math.min(6, Math.max(1, files.length));
+        let cursor = 0;
+        await Promise.all(Array.from({ length: concurrency }, async () => {
+          while (cursor < files.length) {
+            const idx = cursor++;
+            await worker(idx);
+          }
+        }));
+        const downloadedFiles = downloaded.filter(Boolean);
         if (downloaded.length) {
           await addFilesAndSplit(downloaded);
 

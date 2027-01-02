@@ -2070,26 +2070,34 @@
         getLocalArchiveLog,
       };
 
-      // Deep-link từ AI_BATCH_CERTIFICATE (Trang 4): mở Tra cứu + Upload hàng loạt + liên kết Họ tên/MSSV/Lớp
+      // Deep-link từ AI_BATCH_CERTIFICATE (Trang 4): mở Tra cứu + Upload hàng loạt (modal) và tự nạp ảnh theo ánh xạ Excel
       async function consumeOpenUploadBatchParam() {
         let params;
         try { params = new URLSearchParams(window.location.search || ''); } catch (_) { return; }
         if (params.get('openUploadBatch') !== '1') return;
+
         const rarName = String(params.get('rarName') || '').trim();
-        const folderName = rarName.trim();
+        const folderName = String(params.get('sourceFolderName') || rarName || '').trim();
         const jobId = String(params.get('jobId') || '').trim();
-        const agent = String(params.get('agent') || DESIGN_AGENT_BASE || '').trim().replace(/\/+$/, '');
-        // Lưu nguồn job để modal có thể tự tải lại ảnh từ RAR/output nếu cần
+        const agent = String(params.get('agent') || (window.DESIGN_AGENT_BASE || '') || 'http://127.0.0.1:8765').trim().replace(/\/+$/, '');
+        const recordId = String(params.get('recordId') || '').trim();
+        const hoTen = String(params.get('hoTen') || '').trim();
+        const mssv = String(params.get('mssv') || '').trim();
+        const lop = String(params.get('lop') || '').trim();
+
         if (jobId && agent) {
           window.__PENDING_UPLOAD_JOB_SOURCE__ = { jobId, agent, rarName, folderName };
+        } else if (recordId && agent) {
+          window.__PENDING_UPLOAD_JOB_SOURCE__ = { recordId, agent, hoTen, mssv, lop, folderName };
         }
-        // Xóa param để tránh lặp khi refresh
+
         try {
           const url = new URL(window.location.href);
-          ['openUploadBatch','rarName','rarUrl','autoLink','jobId','agent'].forEach((k) => url.searchParams.delete(k));
+          ['openUploadBatch','rarName','rarUrl','autoLink','jobId','agent','recordId','hoTen','mssv','lop','sourceFolderName'].forEach((k) => url.searchParams.delete(k));
           window.history.replaceState({}, '', url.toString());
         } catch (_) {}
-        const waitFor = async (fn, timeoutMs = 10000) => {
+
+        const waitFor = async (fn, timeoutMs = 12000) => {
           const start = Date.now();
           while (Date.now() - start < timeoutMs) {
             try { const v = fn(); if (v) return v; } catch (_) {}
@@ -2101,12 +2109,44 @@
         await waitFor(() => currentUser && currentUser.role === 'admin' && typeof switchTab === 'function');
         if (!currentUser || currentUser.role !== 'admin') return;
         try { switchTab('lookup'); } catch (_) {}
+
+        // đợi dữ liệu sinh viên load (để đối chiếu MSSV/Họ tên/Lớp)
+        await waitFor(() => window.SupabaseService && window.SupabaseService.getState && (window.SupabaseService.getState().students || []).length > 0, 15000);
+
         await waitFor(() => window.OcrBatchUpload?.openBatchOcrModal);
         if (window.OcrBatchUpload?.openBatchOcrModal) {
-          // Để modal tự tải ảnh và hiển thị trạng thái "Đang tải ảnh..."
+          let lastBatchRarAt = 0;
           await window.OcrBatchUpload.openBatchOcrModal(null, async () => {
             try { await window.SupabaseService?.refreshCerts?.(); } catch (_) {}
-            try { renderAdminLookup(document.getElementById('main-workspace')); } catch (_) {}
+            const ws = document.getElementById('main-workspace');
+            try { renderAdminLookup(ws); } catch (_) {}
+
+            // Luôn tạo/lưu thư mục vào Kho lưu trữ (File Upload hàng loạt) sau khi xác nhận lưu
+            const now = Date.now();
+            if (now - lastBatchRarAt < 60000) return;
+            const certState = window.SupabaseService.getState().certs || {};
+            const certCount = Object.values(certState).reduce((s, arr) => s + (arr?.length || 0), 0);
+            if (!certCount) return;
+            lastBatchRarAt = now;
+            try {
+              const folderNameFinal =
+                (window.SupabaseService.getState().uploadFolderName || "") ||
+                folderName || rarName ||
+                "Upload_hang_loat_" + new Date().toLocaleDateString("vi-VN").replace(/\//g, "_");
+              const saved = await window.DiemdanhArchive?.createUploadBatchRar(folderNameFinal);
+              if (saved) {
+                lookupStatusBanner = {
+                  type: "success",
+                  html: `✅ Đã lưu thư mục <strong>${escapeHtml(saved.fileName || folderNameFinal)}</strong> vào <strong>Kho lưu trữ → File Upload hàng loạt</strong>.`,
+                };
+                renderAdminLookup(ws);
+              } else {
+                lastBatchRarAt = 0;
+              }
+            } catch (err) {
+              lastBatchRarAt = 0;
+              console.warn("Không tạo được mục Kho lưu trữ cho Upload hàng loạt:", err);
+            }
           }, { autoLinkAllFields: true, syncDataMode: true, sourceFolderName: folderName || rarName || '' });
         }
       }
@@ -3374,7 +3414,7 @@
             <div class="toolbar-row">
               <input id="admin-lookup-input" class="excel-input" style="min-width:300px;" type="text" name="admin-lookup-filter" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${escapeHtml(lookupFilter)}" placeholder="Nhập MSSV, Họ tên hoặc Lớp để lọc / tra cứu..." />
               <button id="btn-admin-lookup" class="btn-excel btn-excel-primary" type="button">Tra cứu</button>
-              <button id="btn-batch-ocr" class="btn-excel btn-excel-secondary" type="button" style="border-color:var(--excel-green); color:var(--excel-green-dark);">☁ UPLOAD HÀNG LOẠT</button>
+              <button id="btn-batch-ocr" class="btn-excel btn-excel-secondary" type="button" style="border-color:var(--excel-green); color:var(--excel-green-dark);">📤 UPLOAD HÀNG LOẠT</button>
               <button id="btn-toggle-cert-cleanup" class="btn-excel ${certCleanupOpen ? "btn-excel-primary" : "btn-excel-danger"}" type="button">🗑 XÓA HÌNH ẢNH</button>
               ${
                 lookupFilter
@@ -3603,8 +3643,7 @@
               let lastBatchRarAt = 0;
               window.OcrBatchUpload.openBatchOcrModal(null, async () => {
                 renderAdminLookup(ws);
-                // Sau khi Upload hàng loạt xong: đóng gói ảnh thành file .rar
-                // lưu vào "File Upload hàng loạt" của Kho lưu trữ (chỉ tạo 1 lần/đợt).
+                // Sau khi Upload hàng loạt xong: đóng gói ảnh vào "File Upload hàng loạt" (Kho lưu trữ)
                 const now = Date.now();
                 if (now - lastBatchRarAt < 60000) return;
                 const certState = window.SupabaseService.getState().certs || {};
@@ -3619,7 +3658,7 @@
                   if (saved) {
                     lookupStatusBanner = {
                       type: "success",
-                      html: `✔ Đã đóng gói <strong>${saved.count || ""} ảnh</strong> thành file RAR <strong>${escapeHtml(saved.fileName)}</strong> trong <strong>Kho lưu trữ → File Upload hàng loạt</strong>.`,
+                      html: `✅ Đã đóng gói <strong>${saved.count || ""} ảnh</strong> thành file <strong>${escapeHtml(saved.fileName)}</strong> trong <strong>Kho lưu trữ → File Upload hàng loạt</strong>.`,
                     };
                     renderAdminLookup(ws);
                   } else {
@@ -3627,7 +3666,7 @@
                   }
                 } catch (err) {
                   lastBatchRarAt = 0;
-                  console.warn("Không tạo được RAR Upload hàng loạt:", err);
+                  console.warn("Không tạo được gói Upload hàng loạt:", err);
                 }
               });
             }
