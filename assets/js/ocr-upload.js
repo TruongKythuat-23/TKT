@@ -3206,6 +3206,11 @@
       renderModal();
       try {
         const base = String(src.agent).replace(/\/+$/, '');
+        if (typeof location !== 'undefined' && location.protocol === 'https:' && /^http:\/\//i.test(base)) {
+          statusMessage = 'Trang đang mở trên HTTPS (GitHub Pages) nên không thể gọi Local Agent http://127.0.0.1:8765 (trình duyệt chặn mixed-content). Hãy mở DiemdanhTKT bản local http://127.0.0.1:5500/index.html rồi bấm Upload GCN lại để tự tải ảnh.';
+          renderModal();
+          return 0;
+        }
 
         // Lấy token Local Agent (API cần auth)
         let authHeaders = {};
@@ -3369,10 +3374,14 @@
         statusMessage = 'Không tìm thấy ảnh output để tải.';
         renderModal();
       } catch (err) {
-        console.warn('Không tự tải ảnh từ job source:', err);
-        statusMessage = 'Không tự tải được ảnh từ RAR/output. Bạn có thể chọn ảnh thủ công.';
+        console.warn('Không thể tải ảnh từ job source:', err);
+        const isMixed = (typeof location !== 'undefined' && location.protocol === 'https:' && /^http:\/\//i.test(agentBase));
+        const errMsg = (err && err.message) ? err.message : 'lỗi kết nối Local Agent';
+        statusMessage = isMixed
+          ? 'Không tự tải được ảnh vì trang đang mở trên HTTPS (GitHub Pages) nhưng Local Agent là http://127.0.0.1:8765 nên bị trình duyệt chặn (mixed-content). Hãy mở DiemdanhTKT bản local http://127.0.0.1:5500/index.html rồi bấm Upload GCN lại.'
+          : `Không tự tải được ảnh từ output Local Agent (${errMsg}). Hãy kiểm tra Local Agent (127.0.0.1:8765) đang chạy, rồi thử lại hoặc chọn ảnh thủ công.`;
         renderModal();
-      }
+      }      }
       return 0;
     }
 
