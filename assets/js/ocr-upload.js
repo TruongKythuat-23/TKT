@@ -3471,7 +3471,8 @@
       await loadImagesFromPendingJobSource();
     }
     renderModal();
-    if (items.length > 0) runOcrQueue();
+    // Ở chế độ từ Trang 4 (syncDataMode) ảnh đã có ánh xạ Excel -> không chạy OCR lại.
+    if (!syncDataMode && items.length > 0) runOcrQueue();
   }
 
   window.OcrBatchUpload = {
