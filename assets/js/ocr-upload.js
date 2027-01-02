@@ -1329,8 +1329,10 @@
     let cancelled = false;
     let worker = null;
     let workerPool = [];
-    let statusMessage = autoLinkAllFields
-      ? "Lần 1: Tải 1 ảnh mẫu, rồi lần lượt khoanh/liên kết đủ 3 ô: Họ và tên, MSSV, Lớp (đã bật sẵn chế độ liên kết 3 ô)."
+    const sourceFolderName = String(opts.sourceFolderName || '').trim();
+    let syncDataMode = !!opts.syncDataMode || autoLinkAllFields;
+    let statusMessage = (autoLinkAllFields || opts.syncDataMode)
+      ? "Đã vào chế độ Đồng bộ hóa dữ liệu: Họ và tên → MSSV → Lớp. Bạn có thể tải ảnh hàng loạt để hệ thống tự nhận diện & liên kết."
       : "Lần 1: Tải trước 1 ảnh mẫu để khoanh ô Họ và tên hoặc MSSV.";
     let processedCount = 0;
     let renderTimer = null;
@@ -1341,9 +1343,9 @@
     const templateRegions = { name: null, mssv: null, lop: null };
     let activeTemplateField = "name"; // "name" | "mssv" | "lop"
     let samplePreviewItem = null; // Ảnh mẫu riêng ở Lần 1
-    let templateConfirmed = false; // Đã nhấn Xác nhận vùng mẫu ở Lần 1 chưa
-    let uploadFolderName = ""; // Tên thư mục năm đã xác nhận (vd: 2026)
-    let uploadFolderConfirmed = false; // Chỉ lưu khi đã nhập & bấm dấu tích
+    let templateConfirmed = !!(autoLinkAllFields || opts.syncDataMode); // sync mode: bỏ qua khoanh vùng, vào thẳng Lần 2
+    let uploadFolderName = sourceFolderName || ""; // Tên thư mục năm đã xác nhận (vd: 2026)
+    let uploadFolderConfirmed = !!sourceFolderName; // nếu có tên từ RAR thì xác nhận sẵn
     let uploadFolderEditing = false; // Đang mở ô nhập tên thư mục
     let uploadFolderDraft = ""; // Nội dung đang nhập
     let ocrTableFilter = "all"; // "all" | "saved" | "recognized" | "notfound"
@@ -2561,11 +2563,12 @@
               : `
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 12px; background:#ecfdf5; border:1px solid #6ee7b7; border-radius:6px;">
               <div style="font-size:12.5px; color:#065f46;">
-                ✅ <strong>Đã xác nhận vùng mẫu Lần 1:</strong>
-                ${[templateRegions.name ? "🟦 Ô Họ và tên" : "", templateRegions.mssv ? "🟩 Ô MSSV" : "", templateRegions.lop ? "🟨 Ô Lớp" : ""].filter(Boolean).join(" + ")}
+                ${syncDataMode
+                  ? `🔗 <strong>Đã liên kết Đồng bộ hóa dữ liệu:</strong> Họ và tên → MSSV → Lớp <span style="color:#0f766e;">(tự nhận diện & khớp theo dữ liệu sinh viên)</span>`
+                  : `✅ <strong>Đã xác nhận vùng mẫu Lần 1:</strong> ${[templateRegions.name ? "🟦 Ô Họ và tên" : "", templateRegions.mssv ? "🟩 Ô MSSV" : "", templateRegions.lop ? "🟨 Ô Lớp" : ""].filter(Boolean).join(" + ")}`}
               </div>
               <button id="btn-tpl-reopen" type="button" class="btn-excel btn-excel-secondary" style="padding:4px 10px; font-size:12px;">
-                ↩ Đổi ảnh mẫu / Vẽ lại ô
+                ${syncDataMode ? "↩ Quay lại / Vẽ vùng mẫu" : "↩ Đổi ảnh mẫu / Vẽ lại ô"}
               </button>
             </div>
 

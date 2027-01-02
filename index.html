@@ -1862,10 +1862,7 @@
                   <td><strong>${name}</strong></td>
                   <td>${created}</td>
                   <td>
-                    <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-                      <button type="button" class="btn-excel btn-excel-secondary btn-view-upload-folder" data-name="${name}" style="padding:5px 10px; font-size:12px;">👁 Xem</button>
-                      ${dlUrl ? `<button type="button" class="btn-excel btn-excel-primary btn-download-rar-upload" data-name="${name}" data-url="${escapeHtml(dlUrl)}" style="padding:5px 10px; font-size:12px;">⬇ Tải RAR &amp; Upload</button>` : ""}
-                    </div>
+                    <button type="button" class="btn-excel btn-excel-secondary btn-view-upload-folder" data-name="${name}" style="padding:5px 10px; font-size:12px;">👁 Xem</button>
                   </td>
                 </tr>
               `;
@@ -2072,6 +2069,40 @@
         syncArchiveLogFromAgent,
         getLocalArchiveLog,
       };
+
+      // Deep-link từ AI_BATCH_CERTIFICATE (Trang 4): mở Tra cứu + Upload hàng loạt + liên kết Họ tên/MSSV/Lớp
+      async function consumeOpenUploadBatchParam() {
+        let params;
+        try { params = new URLSearchParams(window.location.search || ''); } catch (_) { return; }
+        if (params.get('openUploadBatch') !== '1') return;
+        const rarName = String(params.get('rarName') || '').trim();
+        const folderName = rarName.trim();
+        // Xóa param để tránh lặp khi refresh
+        try {
+          const url = new URL(window.location.href);
+          ['openUploadBatch','rarName','rarUrl','autoLink'].forEach((k) => url.searchParams.delete(k));
+          window.history.replaceState({}, '', url.toString());
+        } catch (_) {}
+        const waitFor = async (fn, timeoutMs = 8000) => {
+          const start = Date.now();
+          while (Date.now() - start < timeoutMs) {
+            try { const v = fn(); if (v) return v; } catch (_) {}
+            await new Promise((r) => setTimeout(r, 150));
+          }
+          return null;
+        };
+        await waitFor(() => currentUser && currentUser.role === 'admin' && typeof switchTab === 'function');
+        if (!currentUser || currentUser.role !== 'admin') return;
+        try { switchTab('lookup'); } catch (_) {}
+        await waitFor(() => window.OcrBatchUpload?.openBatchOcrModal);
+        if (window.OcrBatchUpload?.openBatchOcrModal) {
+          await window.OcrBatchUpload.openBatchOcrModal(null, async () => {
+            try { await window.SupabaseService?.refreshCerts?.(); } catch (_) {}
+            try { renderAdminLookup(document.getElementById('main-workspace')); } catch (_) {}
+          }, { autoLinkAllFields: true, syncDataMode: true, sourceFolderName: folderName || rarName || '' });
+        }
+      }
+      setTimeout(() => { void consumeOpenUploadBatchParam(); }, 0);
 
       function buildArchiveRows(archive) {
         const header = ["STT", "MSSV", "Họ và tên", "Lớp", "Xác nhận ngày", "Giờ phút"];
