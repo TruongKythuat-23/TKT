@@ -2315,7 +2315,7 @@
         st === "Khớp Họ tên + Lớp" ||
         st === "Khớp MSSV" ||
         st === "Khớp Họ tên" ||
-        st.startsWith("Khớp vùng quét")
+        st.startsWith("Khớp vùng quét") || st.startsWith("Khớp theo ánh xạ") || st.startsWith("Khớp dữ liệu Excel") || st.startsWith("Khớp")
       ) {
         return `<span class="badge-status" style="background:#dbeafe; color:#1d4ed8;">✔ ${escapeHtml(st)}</span>`;
       }
@@ -3237,8 +3237,10 @@
             if (mssv) stu = students.find((s) => normalizeMSSV(s.mssv) === mssv) || null;
             if (!stu && name) { const nName = normalizeName(name); stu = students.find((s) => normalizeName(s.name) === nName) || null; }
             if (stu) {
-              item.match = { autoEligible: true, status: 'Khớp theo ánh xạ Excel (Trang 4)', method: 'Excel mapping (Họ tên/MSSV/Lớp)', matchedStudent: stu, candidates: [stu], reason: 'Đối chiếu từ dòng Excel đã ánh xạ (Trang 4).' };
+              item.match = { autoEligible: true, status: 'Khớp dữ liệu Excel (tài khoản con)', method: 'Ánh xạ Excel (Họ tên/MSSV/Lớp)', matchedStudent: stu, candidates: [stu], reason: 'Đối chiếu theo ánh xạ cột Excel từ Trang 4 với tài khoản sinh viên.' };
               item.selectedMssv = stu.mssv; item.method = item.match.method; item.status = item.match.status;
+              item.agg = { bestName: { raw: stu.name || '' }, bestMssv: { raw: stu.mssv || '' }, bestClass: { raw: stu.className || '' } };
+              item.searchFilter = stu.mssv || stu.name || item.searchFilter || '';
             }
           }
           templateConfirmed = true;
@@ -3307,54 +3309,61 @@
           }
         }));
         const downloadedFiles = downloaded.filter(Boolean);
-        if (downloaded.length) {
-          await addFilesAndSplit(downloaded);
+        if (downloadedFiles.length) {
+          await addFilesAndSplit(downloadedFiles);
 
-          // Pre-match theo ánh xạ cột Excel (MSSV/Họ tên) từ job trang 4 -> sinh viên trong danh sách.
+          // Pre-match theo ánh xạ cột Excel (MSSV/Họ tên/Lớp) từ job Trang 4 -> sinh viên trong danh sách.
           let preMatched = 0;
           for (const item of items) {
             const log = item?.file?.__abcJobLog;
             if (!log) continue;
             const mssv = normalizeMSSV(log.mssv || '');
             const name = String(log.student_name || '').trim();
+            const lop = String(log.lop || log.class_name || log.className || '').trim();
             let stu = null;
             if (mssv) stu = students.find((s) => normalizeMSSV(s.mssv) === mssv) || null;
             if (!stu && name) {
               const nName = normalizeName(name);
-              stu = students.find((s) => normalizeName(s.name) === nName) || null;
+              const nameMatches = students.filter((s) => normalizeName(s.name) === nName);
+              if (nameMatches.length === 1) stu = nameMatches[0];
+              else if (lop) stu = nameMatches.find((s) => normalizeClass(s.className) === normalizeClass(lop)) || null;
+              if (!stu) stu = nameMatches[0] || null;
             }
             if (stu) {
               item.match = {
                 autoEligible: true,
-                status: 'Khớp theo ánh xạ Excel (Trang 4)',
-                method: 'Excel mapping (Họ tên/MSSV/Lớp)',
+                status: 'Khớp dữ liệu Excel (tài khoản con)',
+                method: 'Ánh xạ Excel (Họ tên/MSSV/Lớp)',
                 matchedStudent: stu,
                 candidates: [stu],
-                reason: `Đối chiếu từ file xuất: ${log.filename || item.file?.name || ''}`
+                reason: `Đối chiếu theo ánh xạ Excel Trang 4: ${stu.name || name}${(stu.mssv || mssv) ? ' (' + (stu.mssv || mssv) + ')' : ''}`
               };
               item.selectedMssv = stu.mssv;
               item.method = item.match.method;
               item.status = item.match.status;
+              item.agg = { bestName: { raw: stu.name || name || '' }, bestMssv: { raw: stu.mssv || mssv || '' }, bestClass: { raw: stu.className || lop || '' } };
+              item.searchFilter = stu.mssv || stu.name || item.searchFilter || '';
               preMatched++;
             } else if (mssv || name) {
               item.status = 'Không tìm thấy sinh viên';
-              item.method = 'Excel mapping (Họ tên/MSSV/Lớp)';
+              item.method = 'Ánh xạ Excel (Họ tên/MSSV/Lớp)';
               item.match = {
                 autoEligible: false,
                 status: 'Không tìm thấy sinh viên',
-                method: 'Excel mapping (Họ tên/MSSV/Lớp)',
+                method: 'Ánh xạ Excel (Họ tên/MSSV/Lớp)',
                 matchedStudent: null,
                 candidates: [],
                 reason: `Có dữ liệu từ Excel (${name || ''}${mssv ? ' - ' + mssv : ''}) nhưng chưa có sinh viên khớp trong danh sách tra cứu.`
               };
+              item.agg = { bestName: { raw: name || '' }, bestMssv: { raw: mssv || '' }, bestClass: { raw: lop || '' } };
             }
           }
 
           statusMessage = preMatched > 0
-            ? `Đã tải ${downloaded.length} ảnh và liên kết sẵn ${preMatched}/${downloaded.length} ảnh theo ánh xạ Excel (Họ tên/MSSV/Lớp). Bạn kiểm tra rồi bấm Xác nhận/Lưu.`
-            : `Đã tải ${downloaded.length} ảnh từ RAR/output. Hệ thống sẽ tự nhận diện & liên kết Họ tên/MSSV/Lớp.`;
+            ? `Đã tải ${downloadedFiles.length} ảnh và khớp sẵn ${preMatched}/${downloadedFiles.length} ảnh theo ánh xạ Excel (Họ tên/MSSV/Lớp). Bạn kiểm tra rồi bấm Xác nhận/Lưu.`
+            : `Đã tải ${downloadedFiles.length} ảnh từ Trang 4. Chưa khớp tự động được tài khoản con.`;
           renderModal();
-          return downloaded.length;
+          return downloadedFiles.length;
         }
         statusMessage = 'Không tìm thấy ảnh output để tải.';
         renderModal();
