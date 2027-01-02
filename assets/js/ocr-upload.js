@@ -2564,20 +2564,19 @@
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 12px; background:#ecfdf5; border:1px solid #6ee7b7; border-radius:6px;">
               <div style="font-size:12.5px; color:#065f46;">
                 ${syncDataMode
-                  ? `🔗 <strong>Đã liên kết Đồng bộ hóa dữ liệu:</strong> Họ và tên → MSSV → Lớp <span style="color:#0f766e;">(tự nhận diện & khớp theo dữ liệu sinh viên)</span>`
+                  ? `🔗 <strong>Đã liên kết Ánh xạ cột Excel → Trường dữ liệu (Trang 4):</strong> Họ tên → MSSV → Lớp/Chi hội <span style="color:#0f766e;">(đã bỏ qua Lần 1 và Lần 2)</span>`
                   : `✅ <strong>Đã xác nhận vùng mẫu Lần 1:</strong> ${[templateRegions.name ? "🟦 Ô Họ và tên" : "", templateRegions.mssv ? "🟩 Ô MSSV" : "", templateRegions.lop ? "🟨 Ô Lớp" : ""].filter(Boolean).join(" + ")}`}
               </div>
-              <button id="btn-tpl-reopen" type="button" class="btn-excel btn-excel-secondary" style="padding:4px 10px; font-size:12px;">
-                ${syncDataMode ? "↩ Quay lại / Vẽ vùng mẫu" : "↩ Đổi ảnh mẫu / Vẽ lại ô"}
-              </button>
+              ${syncDataMode ? '' : `<button id="btn-tpl-reopen" type="button" class="btn-excel btn-excel-secondary" style="padding:4px 10px; font-size:12px;">↩ Đổi ảnh mẫu / Vẽ lại ô</button>`}
             </div>
 
+            ${syncDataMode ? '' : `
             <div id="ocr-drop-zone" class="ocr-drop-zone">
               <div style="font-weight:700; font-size:14px; color:var(--excel-green-dark);">
                 📂 Lần 2: Nhấn để tải hàng loạt hình ảnh khác (hoặc kéo thả vào đây) — Tổng giấy: ${totalCount}
               </div>
               <input id="ocr-modal-file-input" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple class="hidden" />
-            </div>
+            </div>`}
           `
           }
 
@@ -3190,8 +3189,114 @@
     closeBtn?.addEventListener("click", onCloseCleanup);
 
     modal.classList.remove("hidden");
+    async function loadImagesFromPendingJobSource() {
+      const src = window.__PENDING_UPLOAD_JOB_SOURCE__;
+      if (!src || !src.jobId || !src.agent) return 0;
+      statusMessage = "Đang tải ảnh từ file RAR/output vừa xuất...";
+      renderModal();
+      try {
+        const base = String(src.agent).replace(/\/+$/, '');
+
+        // Lấy log ánh xạ từ job (Họ tên/MSSV/Lớp theo cột Excel đã map ở trang 4) để đối chiếu chính xác.
+        let logsByFilename = new Map();
+        try {
+          const jobRes = await fetch(base + '/api/jobs/' + encodeURIComponent(src.jobId), { cache: 'no-store' });
+          if (jobRes.ok) {
+            const job = await jobRes.json();
+            const logs = Array.isArray(job?.result?.logs) ? job.result.logs : [];
+            for (const log of logs) {
+              const fn = String(log?.filename || '').trim().toLowerCase();
+              if (!fn) continue;
+              logsByFilename.set(fn, log);
+            }
+          }
+        } catch (_) {}
+
+        const listRes = await fetch(base + '/api/jobs/' + encodeURIComponent(src.jobId) + '/outputs', { cache: 'no-store' });
+        if (!listRes.ok) throw new Error('Không lấy được danh sách ảnh output.');
+        const data = await listRes.json();
+        const files = Array.isArray(data.files) ? data.files : [];
+        const downloaded = [];
+        let i = 0;
+        for (const f of files) {
+          i++;
+          statusMessage = `Đang tải ảnh ${i}/${files.length} từ RAR/output...`;
+          renderModal();
+          const fileUrl = f.url ? (/^https?:\/\//i.test(f.url) ? f.url : (base + f.url)) : '';
+          if (!fileUrl) continue;
+          try {
+            const imgRes = await fetch(fileUrl, { cache: 'no-store' });
+            if (!imgRes.ok) continue;
+            const blob = await imgRes.blob();
+            const file = new File([blob], f.name || 'image.png', { type: blob.type || 'image/png' });
+            // gắn metadata ánh xạ để pre-match
+            try { file.__abcJobLog = logsByFilename.get(String(f.name || '').trim().toLowerCase()) || null; } catch (_) {}
+            downloaded.push(file);
+          } catch (_) {}
+        }
+        if (downloaded.length) {
+          await addFilesAndSplit(downloaded);
+
+          // Pre-match theo ánh xạ cột Excel (MSSV/Họ tên) từ job trang 4 -> sinh viên trong danh sách.
+          let preMatched = 0;
+          for (const item of items) {
+            const log = item?.file?.__abcJobLog;
+            if (!log) continue;
+            const mssv = normalizeMSSV(log.mssv || '');
+            const name = String(log.student_name || '').trim();
+            let stu = null;
+            if (mssv) stu = students.find((s) => normalizeMSSV(s.mssv) === mssv) || null;
+            if (!stu && name) {
+              const nName = normalizeName(name);
+              stu = students.find((s) => normalizeName(s.name) === nName) || null;
+            }
+            if (stu) {
+              item.match = {
+                autoEligible: true,
+                status: 'Khớp theo ánh xạ Excel (Trang 4)',
+                method: 'Excel mapping (Họ tên/MSSV/Lớp)',
+                matchedStudent: stu,
+                candidates: [stu],
+                reason: `Đối chiếu từ file xuất: ${log.filename || item.file?.name || ''}`
+              };
+              item.selectedMssv = stu.mssv;
+              item.method = item.match.method;
+              item.status = item.match.status;
+              preMatched++;
+            } else if (mssv || name) {
+              item.status = 'Không tìm thấy sinh viên';
+              item.method = 'Excel mapping (Họ tên/MSSV/Lớp)';
+              item.match = {
+                autoEligible: false,
+                status: 'Không tìm thấy sinh viên',
+                method: 'Excel mapping (Họ tên/MSSV/Lớp)',
+                matchedStudent: null,
+                candidates: [],
+                reason: `Có dữ liệu từ Excel (${name || ''}${mssv ? ' - ' + mssv : ''}) nhưng chưa có sinh viên khớp trong danh sách tra cứu.`
+              };
+            }
+          }
+
+          statusMessage = preMatched > 0
+            ? `Đã tải ${downloaded.length} ảnh và liên kết sẵn ${preMatched}/${downloaded.length} ảnh theo ánh xạ Excel (Họ tên/MSSV/Lớp). Bạn kiểm tra rồi bấm Xác nhận/Lưu.`
+            : `Đã tải ${downloaded.length} ảnh từ RAR/output. Hệ thống sẽ tự nhận diện & liên kết Họ tên/MSSV/Lớp.`;
+          renderModal();
+          return downloaded.length;
+        }
+        statusMessage = 'Không tìm thấy ảnh output để tải.';
+        renderModal();
+      } catch (err) {
+        console.warn('Không tự tải ảnh từ job source:', err);
+        statusMessage = 'Không tự tải được ảnh từ RAR/output. Bạn có thể chọn ảnh thủ công.';
+        renderModal();
+      }
+      return 0;
+    }
+
     if (initialFiles && initialFiles.length > 0) {
       await addFilesAndSplit(initialFiles);
+    } else if (syncDataMode && window.__PENDING_UPLOAD_JOB_SOURCE__ && window.__PENDING_UPLOAD_JOB_SOURCE__.jobId) {
+      await loadImagesFromPendingJobSource();
     }
     renderModal();
     if (items.length > 0) runOcrQueue();

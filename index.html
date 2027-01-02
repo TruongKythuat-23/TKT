@@ -2079,6 +2079,10 @@
         const folderName = rarName.trim();
         const jobId = String(params.get('jobId') || '').trim();
         const agent = String(params.get('agent') || DESIGN_AGENT_BASE || '').trim().replace(/\/+$/, '');
+        // Lưu nguồn job để modal có thể tự tải lại ảnh từ RAR/output nếu cần
+        if (jobId && agent) {
+          window.__PENDING_UPLOAD_JOB_SOURCE__ = { jobId, agent, rarName, folderName };
+        }
         // Xóa param để tránh lặp khi refresh
         try {
           const url = new URL(window.location.href);
@@ -2094,38 +2098,13 @@
           return null;
         };
 
-        // Tải danh sách ảnh output từ Local Agent (nếu có jobId)
-        let initialFiles = null;
-        if (jobId && agent) {
-          try {
-            const listRes = await fetch(agent + '/api/jobs/' + encodeURIComponent(jobId) + '/outputs', { cache: 'no-store' });
-            if (listRes.ok) {
-              const data = await listRes.json();
-              const files = Array.isArray(data.files) ? data.files : [];
-              const downloaded = [];
-              for (const f of files) {
-                const fileUrl = f.url ? ( /^https?:\/\//i.test(f.url) ? f.url : (agent + f.url) ) : '';
-                if (!fileUrl) continue;
-                try {
-                  const imgRes = await fetch(fileUrl, { cache: 'no-store' });
-                  if (!imgRes.ok) continue;
-                  const blob = await imgRes.blob();
-                  downloaded.push(new File([blob], f.name || 'image.png', { type: blob.type || 'image/png' }));
-                } catch (_) {}
-              }
-              if (downloaded.length) initialFiles = downloaded;
-            }
-          } catch (err) {
-            console.warn('Không tự tải được ảnh output từ job:', err);
-          }
-        }
-
         await waitFor(() => currentUser && currentUser.role === 'admin' && typeof switchTab === 'function');
         if (!currentUser || currentUser.role !== 'admin') return;
         try { switchTab('lookup'); } catch (_) {}
         await waitFor(() => window.OcrBatchUpload?.openBatchOcrModal);
         if (window.OcrBatchUpload?.openBatchOcrModal) {
-          await window.OcrBatchUpload.openBatchOcrModal(initialFiles, async () => {
+          // Để modal tự tải ảnh và hiển thị trạng thái "Đang tải ảnh..."
+          await window.OcrBatchUpload.openBatchOcrModal(null, async () => {
             try { await window.SupabaseService?.refreshCerts?.(); } catch (_) {}
             try { renderAdminLookup(document.getElementById('main-workspace')); } catch (_) {}
           }, { autoLinkAllFields: true, syncDataMode: true, sourceFolderName: folderName || rarName || '' });
