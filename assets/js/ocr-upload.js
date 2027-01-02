@@ -3233,6 +3233,7 @@
             if (!log) continue;
             const mssv = normalizeMSSV(log.mssv || '');
             const name = String(log.student_name || '').trim();
+            const lop = String(log.lop || log.class_name || log.className || log['Lớp'] || '').trim();
             let stu = null;
             if (mssv) stu = students.find((s) => normalizeMSSV(s.mssv) === mssv) || null;
             if (!stu && name) { const nName = normalizeName(name); stu = students.find((s) => normalizeName(s.name) === nName) || null; }

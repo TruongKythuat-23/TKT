@@ -1013,7 +1013,10 @@
 
         if (activeTab === "home") renderAdminHome(ws);
         else if (activeTab === "attendance") renderAdminAttendance(ws);
-        else if (activeTab === "archive") renderAdminArchive(ws);
+        else if (activeTab === "archive") {
+          renderAdminArchive(ws);
+          void syncArchiveLogFromAgent().then(() => { if (activeTab === "archive") renderAdminArchive(document.getElementById("main-workspace")); }).catch(() => {});
+        }
         else if (activeTab === "lookup") renderAdminLookup(ws);
         else if (activeTab === "design") renderAdminDesign(ws);
         else if (activeTab === "accounts") renderAdminAccounts(ws);
@@ -1553,9 +1556,12 @@
             }
             merged.sort((a, b) => String(b.createdFull || "").localeCompare(String(a.createdFull || "")));
             saveLocalArchiveLog(merged);
+            archiveLogCache = merged;
             return merged;
           } catch (_) {
-            return getLocalArchiveLog();
+            const local = getLocalArchiveLog();
+            archiveLogCache = local;
+            return local;
           } finally {
             archiveLogSyncPromise = null;
           }
@@ -2134,6 +2140,7 @@
                 folderName || rarName ||
                 "Upload_hang_loat_" + new Date().toLocaleDateString("vi-VN").replace(/\//g, "_");
               const saved = await window.DiemdanhArchive?.createUploadBatchRar(folderNameFinal);
+              try { await syncArchiveLogFromAgent(); } catch (_) {}
               if (saved) {
                 lookupStatusBanner = {
                   type: "success",
@@ -2142,10 +2149,14 @@
                 renderAdminLookup(ws);
               } else {
                 lastBatchRarAt = 0;
+                lookupStatusBanner = { type: "error", html: `⚠️ Đã lưu ảnh nhưng chưa tạo được mục thư mục trong Kho lưu trữ (không có dữ liệu ảnh để đóng gói).` };
+                renderAdminLookup(ws);
               }
             } catch (err) {
               lastBatchRarAt = 0;
               console.warn("Không tạo được mục Kho lưu trữ cho Upload hàng loạt:", err);
+              lookupStatusBanner = { type: "error", html: `⚠️ Ảnh đã lưu nhưng chưa lưu được vào Kho lưu trữ: ${escapeHtml(err?.message || err)}` };
+              renderAdminLookup(ws);
             }
           }, { autoLinkAllFields: true, syncDataMode: true, sourceFolderName: folderName || rarName || '' });
         }
@@ -3655,6 +3666,7 @@
                     (window.SupabaseService.getState().uploadFolderName || "") ||
                     "Upload_hang_loat_" + new Date().toLocaleDateString("vi-VN").replace(/\//g, "_");
                   const saved = await window.DiemdanhArchive?.createUploadBatchRar(folderName);
+                  try { await syncArchiveLogFromAgent(); } catch (_) {}
                   if (saved) {
                     lookupStatusBanner = {
                       type: "success",
@@ -3663,10 +3675,14 @@
                     renderAdminLookup(ws);
                   } else {
                     lastBatchRarAt = 0;
+                    lookupStatusBanner = { type: "error", html: `⚠️ Ảnh đã lưu nhưng chưa tạo được mục thư mục trong Kho lưu trữ (không có dữ liệu ảnh để đóng gói).` };
+                    renderAdminLookup(ws);
                   }
                 } catch (err) {
                   lastBatchRarAt = 0;
                   console.warn("Không tạo được gói Upload hàng loạt:", err);
+                  lookupStatusBanner = { type: "error", html: `⚠️ Ảnh đã lưu nhưng chưa lưu được vào Kho lưu trữ: ${escapeHtml(err?.message || err)}` };
+                  renderAdminLookup(ws);
                 }
               });
             }
